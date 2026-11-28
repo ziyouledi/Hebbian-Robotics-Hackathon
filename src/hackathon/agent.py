@@ -39,7 +39,12 @@ def build_liquid_monitor_from_layout(
     baseline = float(
         layout.get("pour_control", {}).get("default_tea_baseline_ratio", 0.35)
     )
-    analyzer = LiquidAnalyzer(roi, mode="auto", initial_baseline_ratio=baseline)
+    # "reference" rather than "auto": with the planned blue backdrop, auto resolves to blue_bg,
+    # whose "not saturated blue" test also fires on the clear falling stream (it blurs the blue
+    # behind it). On the 11-28 hand-pour video blue_bg overshot 23-55% mid-pour vs 2-14% for
+    # reference. Override with layout["cup_roi"]["mode"] if on-site footage says otherwise.
+    mode = roi_cfg.get("mode", "reference")
+    analyzer = LiquidAnalyzer(roi, mode=mode, initial_baseline_ratio=baseline)
     return LiquidLevelMonitor(camera_source, analyzer)
 
 
@@ -143,9 +148,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--level-camera",
-        type=int,
         default=None,
-        help="Local OpenCV camera index for dedicated 30FPS side-view liquid level tracking.",
+        help="Side-view level camera: macOS camera name (preferred; indices shift on replug) or OpenCV index.",
     )
     parser.add_argument("--arm", default=None, help="Arm name (defaults to sole arm).")
     parser.add_argument("--server", default=None, help="Station URL override.")
