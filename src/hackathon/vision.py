@@ -1,0 +1,550 @@
+"""Side-view liquid meniscus tracker running in a dedicated background thread.
+
+Design principles:
+- Reads local camera (`cv2.VideoCapture`) directly at ~30 FPS in a daemon thread;
+  never routes through RUA HTTP camera snapshots and never blocks the asyncio loop.
+- Supports both:
+  1) Reference-frame row comparison (`mode="reference"`): captures a reference frame
+     once the pitcher is already poised over the cup (baking static arm shadow in),
+     then scans top-down within the center width band for the first row where >55%
+     of pixels changed color/luminance.
+  2) Royal-blue backdrop disappearance (`mode="blue_bg"`): scans top-down for the
+     first row where the saturated blue background hue disappears across >55% width
+     (robust to dynamic arm shadows that darken V without shifting Hue).
+  3) `mode="auto"`: selects `blue_bg` when the upper cup region in the reference frame
+     has a blue backdrop, otherwise `reference`.
+- Uses a rolling N-frame median filter (default 5 frames) instead of a max-lock so
+  surface waves do not trigger early stops, and exposes consecutive-invalid counts
+  so the pour controller can fail-safe upright if vision drops out.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import deque
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import statistics
+import threading
+import time
+from typing import Literal
+
+import cv2
+import numpy as np
+
+DetectionMode = Literal["auto", "reference", "blue_bg"]
+
+
+@dataclass(frozen=True)
+class CupROI:
+    """Fixed pixel bounding box of the clear cup in the side-view camera frame.
+
+    `y_rim` is the 100% full target line (below the physical lip as desired);
+    `y_bottom` is the 0% empty interior bottom of the cup (`y_bottom > y_rim`).
+    """
+
+    x_left: int
+    y_rim: int
+    x_right: int
+    y_bottom: int
+    center_width_ratio: float = 0.50
+
+    def validate(self, frame_shape: tuple[int, ...]) -> "CupROI":
+        h, w = frame_shape[:2]
+        x1 = max(0, min(w - 2, self.x_left))
+        x2 = max(x1 + 4, min(w, self.x_right))
+        y1 = max(0, min(h - 4, self.y_rim))
+        y2 = max(y1 + 10, min(h, self.y_bottom))
+        ratio = min(0.95, max(0.15, self.center_width_ratio))
+        return CupROI(x1, y1, x2, y2, ratio)
+
+    def inner_x_bounds(self) -> tuple[int, int]:
+        width = self.x_right - self.x_left
+        margin = int(round(width * (1.0 - self.center_width_ratio) * 0.5))
+        ix1 = self.x_left + margin
+        ix2 = max(ix1 + 2, self.x_right - margin)
+        return ix1, ix2
+
+    @property
+    def height_px(self) -> int:
+        return max(1, self.y_bottom - self.y_rim)
+
+
+@dataclass(frozen=True)
+class LiquidReading:
+    """Thread-safe snapshot of the latest liquid level state."""
+
+    timestamp: float
+    raw_ratio: float | None
+    filtered_ratio: float | None
+    meniscus_y: int | None
+    valid: bool
+    consecutive_invalid: int
+    active_mode: str
+    fps: float
+
+
+class LiquidAnalyzer:
+    """Stateless/reference-holding image analyzer for unit testing and offline videos."""
+
+    def __init__(
+        self,
+        roi: CupROI,
+        *,
+        mode: DetectionMode = "auto",
+        median_window: int = 5,
+        row_fraction_threshold: float = 0.55,
+        lab_diff_threshold: float = 18.0,
+        blue_hue_range: tuple[int, int] = (92, 138),
+        blue_min_saturation: int = 55,
+        blue_min_value: int = 35,
+        initial_baseline_ratio: float = 0.0,
+        volume_lut: list[tuple[float, float]] | None = None,
+    ) -> None:
+        self.roi = roi
+        self.mode: DetectionMode = mode
+        self.row_fraction_threshold = row_fraction_threshold
+        self.lab_diff_threshold = lab_diff_threshold
+        self.blue_hue_range = blue_hue_range
+        self.blue_min_saturation = blue_min_saturation
+        self.blue_min_value = blue_min_value
+        self.initial_baseline_ratio = initial_baseline_ratio
+        self.volume_lut = sorted(volume_lut) if volume_lut else None
+
+        self._history: deque[float] = deque(maxlen=max(1, median_window))
+        self._ref_lab_strip: np.ndarray | None = None
+        self._resolved_mode: Literal["reference", "blue_bg"] = (
+            "blue_bg" if mode == "blue_bg" else "reference"
+        )
+        self._consecutive_invalid = 0
+
+    def reset_history(self) -> None:
+        self._history.clear()
+        self._consecutive_invalid = 0
+
+    def set_reference_frame(
+        self, frame_bgr: np.ndarray, *, baseline_ratio: float | None = None
+    ) -> str:
+        """Store pre-pour reference frame (call once pitcher is poised over cup before tilting)."""
+        roi = self.roi.validate(frame_bgr.shape)
+        self.roi = roi
+        ix1, ix2 = roi.inner_x_bounds()
+        strip_bgr = frame_bgr[roi.y_rim : roi.y_bottom, ix1:ix2]
+        blur = cv2.GaussianBlur(strip_bgr, (5, 5), 0)
+        self._ref_lab_strip = cv2.cvtColor(blur, cv2.COLOR_BGR2LAB).astype(np.float32)
+        if baseline_ratio is not None:
+            self.initial_baseline_ratio = baseline_ratio
+
+        if self.mode == "auto":
+            top_rows = max(4, int(roi.height_px * 0.18))
+            top_hsv = cv2.cvtColor(blur[:top_rows], cv2.COLOR_BGR2HSV)
+            blue_mask = self._compute_blue_mask(top_hsv)
+            blue_frac = float(np.mean(blue_mask))
+            self._resolved_mode = "blue_bg" if blue_frac >= 0.55 else "reference"
+        else:
+            self._resolved_mode = self.mode
+
+        self.reset_history()
+        return self._resolved_mode
+
+    def _compute_blue_mask(self, hsv_strip: np.ndarray) -> np.ndarray:
+        h = hsv_strip[:, :, 0]
+        s = hsv_strip[:, :, 1]
+        v = hsv_strip[:, :, 2]
+        return (
+            (h >= self.blue_hue_range[0])
+            & (h <= self.blue_hue_range[1])
+            & (s >= self.blue_min_saturation)
+            & (v >= self.blue_min_value)
+        )
+
+    def _height_to_volume_ratio(self, height_ratio: float) -> float:
+        clamped = float(min(1.0, max(0.0, height_ratio)))
+        if not self.volume_lut or len(self.volume_lut) < 2:
+            return clamped
+        xs = [pt[0] for pt in self.volume_lut]
+        ys = [pt[1] for pt in self.volume_lut]
+        return float(np.interp(clamped, xs, ys))
+
+    def process_frame(self, frame_bgr: np.ndarray, *, fps: float = 0.0) -> LiquidReading:
+        now = time.monotonic()
+        if frame_bgr is None or frame_bgr.size == 0:
+            self._consecutive_invalid += 1
+            return LiquidReading(
+                timestamp=now,
+                raw_ratio=None,
+                filtered_ratio=statistics.median(self._history)
+                if self._history
+                else None,
+                meniscus_y=None,
+                valid=False,
+                consecutive_invalid=self._consecutive_invalid,
+                active_mode=self._resolved_mode,
+                fps=fps,
+            )
+
+        roi = self.roi.validate(frame_bgr.shape)
+        ix1, ix2 = roi.inner_x_bounds()
+        strip_bgr = frame_bgr[roi.y_rim : roi.y_bottom, ix1:ix2]
+        blur = cv2.GaussianBlur(strip_bgr, (5, 5), 0)
+
+        active = self._resolved_mode
+        if active == "reference" and self._ref_lab_strip is None:
+            # Auto-initialize reference on first frame if caller didn't explicitly capture one
+            active = self.set_reference_frame(frame_bgr)  # type: ignore[assignment]
+
+        liquid_row_mask: np.ndarray
+        if active == "blue_bg":
+            hsv = cv2.cvtColor(blur, cv2.COLOR_BGR2HSV)
+            is_blue = self._compute_blue_mask(hsv)
+            non_blue_fraction = 1.0 - np.mean(is_blue, axis=1)
+            liquid_row_mask = non_blue_fraction >= self.row_fraction_threshold
+        else:
+            assert self._ref_lab_strip is not None
+            cur_lab = cv2.cvtColor(blur, cv2.COLOR_BGR2LAB).astype(np.float32)
+            # Weight chromaticity (a, b) slightly higher than lightness (L) to resist mild shadows
+            dl = (cur_lab[:, :, 0] - self._ref_lab_strip[:, :, 0]) * 0.55
+            da = (cur_lab[:, :, 1] - self._ref_lab_strip[:, :, 1]) * 1.15
+            db = (cur_lab[:, :, 2] - self._ref_lab_strip[:, :, 2]) * 1.15
+            dist = np.sqrt(dl * dl + da * da + db * db)
+            changed_fraction = np.mean(dist >= self.lab_diff_threshold, axis=1)
+            liquid_row_mask = changed_fraction >= self.row_fraction_threshold
+
+        # Scan top-down: require 2 consecutive rows above threshold to reject 1px specular glints
+        h_px = roi.height_px
+        meniscus_rel_row: int | None = None
+        if h_px >= 3:
+            sustained = liquid_row_mask[:-1] & liquid_row_mask[1:]
+            hits = np.flatnonzero(sustained)
+            if hits.size > 0:
+                meniscus_rel_row = int(hits[0])
+        elif np.any(liquid_row_mask):
+            meniscus_rel_row = int(np.flatnonzero(liquid_row_mask)[0])
+
+        if meniscus_rel_row is None:
+            raw_height_ratio = self.initial_baseline_ratio
+            meniscus_y = int(
+                round(roi.y_bottom - raw_height_ratio * roi.height_px)
+            )
+        else:
+            raw_height_ratio = (h_px - meniscus_rel_row) / float(h_px)
+            raw_height_ratio = max(self.initial_baseline_ratio, raw_height_ratio)
+            meniscus_y = roi.y_rim + meniscus_rel_row
+
+        raw_vol_ratio = self._height_to_volume_ratio(raw_height_ratio)
+        self._history.append(raw_vol_ratio)
+        self._consecutive_invalid = 0
+        filtered = float(statistics.median(self._history))
+
+        return LiquidReading(
+            timestamp=now,
+            raw_ratio=raw_vol_ratio,
+            filtered_ratio=filtered,
+            meniscus_y=meniscus_y,
+            valid=True,
+            consecutive_invalid=0,
+            active_mode=active,
+            fps=fps,
+        )
+
+    def annotate_frame(
+        self,
+        frame_bgr: np.ndarray,
+        reading: LiquidReading,
+        *,
+        target_ratio: float | None = None,
+    ) -> np.ndarray:
+        vis = frame_bgr.copy()
+        roi = self.roi.validate(vis.shape)
+        ix1, ix2 = roi.inner_x_bounds()
+
+        # Outer cup box (gray) and inner analyzed band (cyan)
+        cv2.rectangle(vis, (roi.x_left, roi.y_rim), (roi.x_right, roi.y_bottom), (180, 180, 180), 1)
+        cv2.rectangle(vis, (ix1, roi.y_rim), (ix2, roi.y_bottom), (255, 220, 0), 1)
+
+        # Target line (red)
+        if target_ratio is not None:
+            ty = int(round(roi.y_bottom - target_ratio * roi.height_px))
+            cv2.line(vis, (roi.x_left - 15, ty), (roi.x_right + 15, ty), (0, 0, 255), 2)
+            cv2.putText(
+                vis,
+                f"TARGET {target_ratio*100:.0f}%",
+                (roi.x_right + 8, max(20, ty - 4)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55,
+                (0, 0, 255),
+                2,
+            )
+
+        # Current meniscus line (green)
+        if reading.meniscus_y is not None and reading.filtered_ratio is not None:
+            cv2.line(
+                vis,
+                (roi.x_left - 10, reading.meniscus_y),
+                (roi.x_right + 10, reading.meniscus_y),
+                (0, 255, 80),
+                2,
+            )
+            cv2.putText(
+                vis,
+                f"FILL {reading.filtered_ratio*100:.1f}% ({reading.active_mode}, {reading.fps:.0f}fps)",
+                (max(10, roi.x_left), max(24, roi.y_rim - 10)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6,
+                (0, 255, 80),
+                2,
+            )
+        return vis
+
+
+class LiquidLevelMonitor:
+    """Background daemon thread continuously reading OpenCV VideoCapture at ~30 FPS."""
+
+    def __init__(
+        self,
+        source: int | str,
+        analyzer: LiquidAnalyzer,
+        *,
+        width: int = 1280,
+        height: int = 720,
+        target_fps: int = 30,
+    ) -> None:
+        self.source = source
+        self.analyzer = analyzer
+        self.width = width
+        self.height = height
+        self.target_fps = target_fps
+
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._capture_ref_requested = False
+        self._capture_ref_baseline: float | None = None
+        self._ref_ready_event = threading.Event()
+        self._latest_frame: np.ndarray | None = None
+        self._latest_reading = LiquidReading(
+            timestamp=0.0,
+            raw_ratio=None,
+            filtered_ratio=None,
+            meniscus_y=None,
+            valid=False,
+            consecutive_invalid=999,
+            active_mode=analyzer.mode,
+            fps=0.0,
+        )
+        self._target_overlay: float | None = None
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._thread = threading.Thread(
+            target=self._loop, name="liquid-level-monitor", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+
+    def set_target_overlay(self, target_ratio: float | None) -> None:
+        with self._lock:
+            self._target_overlay = target_ratio
+
+    def request_reference_capture(
+        self, *, baseline_ratio: float = 0.0, timeout_s: float = 1.0
+    ) -> bool:
+        """Capture a fresh reference frame on the next camera tick (call when pitcher is poised over cup)."""
+        with self._lock:
+            self._ref_ready_event.clear()
+            self._capture_ref_baseline = baseline_ratio
+            self._capture_ref_requested = True
+        return self._ref_ready_event.wait(timeout=timeout_s)
+
+    def latest(self) -> LiquidReading:
+        with self._lock:
+            return self._latest_reading
+
+    def latest_annotated_jpeg(self, quality: int = 80) -> bytes | None:
+        with self._lock:
+            frame = None if self._latest_frame is None else self._latest_frame.copy()
+            reading = self._latest_reading
+            target = self._target_overlay
+        if frame is None:
+            return None
+        vis = self.analyzer.annotate_frame(frame, reading, target_ratio=target)
+        ok, buf = cv2.imencode(".jpg", vis, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+        return bytes(buf) if ok else None
+
+    def _loop(self) -> None:
+        cap = cv2.VideoCapture(self.source)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+        cap.set(cv2.CAP_PROP_FPS, self.target_fps)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+        prev_t = time.monotonic()
+        fps_ema = float(self.target_fps)
+
+        try:
+            while not self._stop_event.is_set():
+                ok, frame = cap.read()
+                now = time.monotonic()
+                dt = max(1e-4, now - prev_t)
+                prev_t = now
+                fps_ema = 0.85 * fps_ema + 0.15 * (1.0 / dt)
+
+                if not ok or frame is None:
+                    with self._lock:
+                        inv = self._latest_reading.consecutive_invalid + 1
+                        self._latest_reading = LiquidReading(
+                            timestamp=now,
+                            raw_ratio=None,
+                            filtered_ratio=self._latest_reading.filtered_ratio,
+                            meniscus_y=None,
+                            valid=False,
+                            consecutive_invalid=inv,
+                            active_mode=self._latest_reading.active_mode,
+                            fps=fps_ema,
+                        )
+                    time.sleep(0.02)
+                    continue
+
+                with self._lock:
+                    need_ref = self._capture_ref_requested
+                    baseline = self._capture_ref_baseline
+                    self._capture_ref_requested = False
+
+                if need_ref:
+                    self.analyzer.set_reference_frame(frame, baseline_ratio=baseline)
+                    self._ref_ready_event.set()
+
+                reading = self.analyzer.process_frame(frame, fps=fps_ema)
+                with self._lock:
+                    self._latest_frame = frame
+                    self._latest_reading = reading
+        finally:
+            cap.release()
+
+
+def run_video_benchmark(
+    video_path: Path,
+    roi: CupROI,
+    mode: DetectionMode,
+    ref_frame_index: int = 0,
+    baseline_ratio: float = 0.0,
+    output_csv: Path | None = None,
+) -> list[LiquidReading]:
+    """Run offline video verification (Tonight Check #1/#2) and print curve monotonicity stats."""
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        raise RuntimeError(f"Could not open video: {video_path}")
+
+    analyzer = LiquidAnalyzer(roi, mode=mode, initial_baseline_ratio=baseline_ratio)
+    readings: list[LiquidReading] = []
+    idx = 0
+    while True:
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            break
+        if idx == ref_frame_index:
+            chosen = analyzer.set_reference_frame(frame, baseline_ratio=baseline_ratio)
+            print(
+                f"[Frame {idx}] Reference captured (cup height={analyzer.roi.height_px}px, mode={chosen})"
+            )
+        if idx >= ref_frame_index:
+            readings.append(analyzer.process_frame(frame, fps=30.0))
+        idx += 1
+    cap.release()
+
+    if output_csv and readings:
+        lines = ["frame,raw_ratio,filtered_ratio,meniscus_y\n"]
+        for i, r in enumerate(readings):
+            lines.append(
+                f"{i + ref_frame_index},{r.raw_ratio:.4f},{r.filtered_ratio:.4f},{r.meniscus_y}\n"
+            )
+        output_csv.write_text("".join(lines))
+        print(f"Saved curve CSV to {output_csv}")
+
+    if readings:
+        vals = [r.filtered_ratio or 0.0 for r in readings]
+        diffs = np.diff(vals)
+        max_drop = float(np.min(diffs)) if diffs.size else 0.0
+        print(
+            f"Processed {len(readings)} frames: start={vals[0]*100:.1f}% -> end={vals[-1]*100:.1f}% "
+            f"(worst frame-to-frame dip={max_drop*100:+.2f}%)"
+        )
+    return readings
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Test side-view liquid level tracker on a video or live camera.")
+    parser.add_argument("--video", type=Path, help="Offline pouring video file to analyze.")
+    parser.add_argument("--camera", type=int, default=None, help="Live local camera index to measure FPS/ROI.")
+    parser.add_argument(
+        "--roi",
+        default="480,180,800,620",
+        help="Cup ROI as x_left,y_rim,x_right,y_bottom (pixels).",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=["auto", "reference", "blue_bg"],
+        default="auto",
+        help="Meniscus detection mode.",
+    )
+    parser.add_argument("--ref-frame", type=int, default=0, help="Frame index to capture reference.")
+    parser.add_argument("--baseline", type=float, default=0.0, help="Pre-pour tea base ratio (e.g. 0.35).")
+    parser.add_argument("--csv", type=Path, default=None, help="Optional CSV output path for curve inspection.")
+    parser.add_argument("--save-config", type=Path, default=None, help="Save calibrated CupROI JSON.")
+    args = parser.parse_args()
+
+    x1, y1, x2, y2 = (int(v.strip()) for v in args.roi.split(","))
+    roi = CupROI(x_left=x1, y_rim=y1, x_right=x2, y_bottom=y2)
+
+    if args.save_config:
+        args.save_config.parent.mkdir(parents=True, exist_ok=True)
+        args.save_config.write_text(
+            json.dumps(
+                {
+                    "x_left": roi.x_left,
+                    "y_rim": roi.y_rim,
+                    "x_right": roi.x_right,
+                    "y_bottom": roi.y_bottom,
+                    "center_width_ratio": roi.center_width_ratio,
+                },
+                indent=2,
+            )
+        )
+        print(f"Saved CupROI to {args.save_config}")
+
+    if args.video:
+        run_video_benchmark(
+            args.video,
+            roi,
+            args.mode,
+            ref_frame_index=args.ref_frame,
+            baseline_ratio=args.baseline,
+            output_csv=args.csv,
+        )
+    elif args.camera is not None:
+        analyzer = LiquidAnalyzer(roi, mode=args.mode, initial_baseline_ratio=args.baseline)
+        mon = LiquidLevelMonitor(args.camera, analyzer)
+        mon.start()
+        time.sleep(0.8)
+        mon.request_reference_capture(baseline_ratio=args.baseline)
+        print("Streaming live readings for 5 seconds (Ctrl+C to stop)...")
+        try:
+            for _ in range(25):
+                r = mon.latest()
+                print(
+                    f"fill={((r.filtered_ratio or 0.0)*100):5.1f}% | valid={r.valid} | mode={r.active_mode} | fps={r.fps:.1f}"
+                )
+                time.sleep(0.2)
+        finally:
+            mon.stop()
+
+
+if __name__ == "__main__":
+    main()
