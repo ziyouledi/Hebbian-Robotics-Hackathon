@@ -1,0 +1,34 @@
+# Python & environments
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets & hardware calibration (never commit)
+.env
+.env.*
+!.env.example
+profiles/local*.toml
+calibration/
+
+# Large data, weights, recordings & logs
+*.npy
+*.npz
+*.pth
+*.pt
+*.ckpt
+*.onnx
+*.mp4
+*.mov
+*.avi
+*.mkv
+runs/
+traces/
+logs/
+artifacts/
+model_inputs/
+
+# OS
+.DS_Store
