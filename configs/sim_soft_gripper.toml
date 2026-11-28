@@ -1,0 +1,3 @@
+# Simulator profile matching the on-site SO-101 TPU soft gripper + wrist camera assembly.
+extends = ["so101-sim-only-no-real-arm", "so101-soft-gripper-camera-assembly"]
+name = "so101-sim-soft-gripper"

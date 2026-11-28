@@ -1,0 +1,53 @@
+{
+  "cup_roi": {
+    "x_left": 480,
+    "y_rim": 180,
+    "x_right": 800,
+    "y_bottom": 620,
+    "center_width_ratio": 0.50
+  },
+  "pour_control": {
+    "already_holding_pitcher": false,
+    "pour_direction_sign": 1.0,
+    "max_tilt_deg": 105.0,
+    "coarse_speed_rad_s": 0.16,
+    "enable_two_stage_slowdown": true,
+    "slow_zone_margin": 0.10,
+    "trickle_above_onset_deg": 4.5,
+    "trickle_speed_rad_s": 0.04,
+    "lead_offset_delta": 0.02,
+    "upright_speed_rad_s": 2.0,
+    "max_pour_seconds": 22.0,
+    "max_invalid_vision_frames": 8,
+    "default_tea_baseline_ratio": 0.35
+  },
+  "waypoints_mm": {
+    "pitcher_handle_grasp": {
+      "x_mm": 295.0,
+      "y_mm": -55.0,
+      "z_mm": 100.0,
+      "approach": "forward",
+      "jaw_yaw_deg": 90.0,
+      "lift_mm": 45.0
+    },
+    "pour_ready_pose": {
+      "x_mm": 295.0,
+      "y_mm": 0.0,
+      "z_mm": 140.0,
+      "approach": "forward",
+      "jaw_yaw_deg": 90.0
+    },
+    "cup_center": {
+      "x_mm": 295.0,
+      "y_mm": 65.0,
+      "z_mm": 90.0
+    },
+    "tea_bag_tab": {
+      "x_mm": 185.0,
+      "y_mm": 110.0,
+      "z_mm": 95.0,
+      "yaw_deg": 0.0,
+      "hover_mm": 55.0
+    }
+  }
+}
