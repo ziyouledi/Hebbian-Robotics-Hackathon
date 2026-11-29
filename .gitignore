@@ -9,6 +9,7 @@ __pycache__/
 # Secrets & hardware calibration (never commit)
 .env
 .env.*
+*.env
 !.env.example
 profiles/local*.toml
 calibration/

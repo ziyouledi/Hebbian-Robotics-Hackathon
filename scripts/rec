@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Record, list and replay RUA station recordings (arm state + commands + camera video in one MCAP).
+#
+#   scripts/rec start [label]   start recording (label is only shown in `list`)
+#   scripts/rec stop            stop and wait until the recording is finalized
+#   scripts/rec status          recorder state
+#   scripts/rec list            saved recordings, newest last
+#   scripts/rec play  [NAME]    open the viewer to replay it (Recordings panel); default: latest
+#   scripts/rec mp4   [NAME] [CAMERA]   export camera video to MP4 and open it; default: latest, wrist
+#   scripts/rec open  [NAME]    reveal the recording folder in Finder
+#
+# NAME can be a full recording name, a unique prefix, or "latest". Needs the station running
+# (scripts/start_station.sh). Recordings live in $RUA_CHECKOUT/recordings/.
+set -euo pipefail
+RUA_CHECKOUT="${RUA_CHECKOUT:-$HOME/tools/rua-0.1.11}"
+RUA_VERSION="${RUA_VERSION:-0.1.11}"
+STATION="${HEBBIAN_STATION_URL:-http://127.0.0.1:8792}"
+VIEWER="http://127.0.0.1:8793/viewer/#workspace"
+REC_DIR="$RUA_CHECKOUT/recordings"
+LABELS="$REC_DIR/labels.tsv"
+
+H() { (cd "$RUA_CHECKOUT" && uvx --from "hebbian-rua==$RUA_VERSION" hebbian-rua "$@"); }
+
+resolve() {  # NAME|prefix|latest -> full recording name
+  local want="${1:-latest}" names
+  names=$(curl -sf -m 5 "$STATION/recordings" | python3 -c 'import json,sys;[print(r["name"]) for r in json.load(sys.stdin)["recordings"]]' | sort) \
+    || { echo "station not reachable at $STATION" >&2; exit 3; }
+  [[ -n "$names" ]] || { echo "no recordings yet" >&2; exit 1; }
+  if [[ "$want" == latest ]]; then tail -1 <<<"$names"; return; fi
+  local hits; hits=$(grep "^$want" <<<"$names" || true)
+  [[ $(grep -c . <<<"$hits") -eq 1 ]] || { echo "'$want' matches $(grep -c . <<<"$hits") recordings; use a longer prefix (scripts/rec list)" >&2; exit 2; }
+  echo "$hits"
+}
+
+case "${1:-help}" in
+  start)
+    name=$(H record start | tr -d '"')
+    mkdir -p "$REC_DIR"; [[ -n "${2:-}" ]] && printf '%s\t%s\n' "$name" "$2" >>"$LABELS"
+    echo "● recording $name${2:+  ($2)}"
+    echo "  stop with: scripts/rec stop";;
+  stop)
+    H record stop >/dev/null
+    for _ in $(seq 1 30); do
+      st=$(H record status); state=$(python3 -c 'import json,sys;print(json.loads(sys.argv[1]).get("state"))' "$st")
+      [[ "$state" == finished || "$state" == idle || "$state" == failed ]] && break; sleep 1
+    done
+    echo "■ $st"
+    echo "  replay: scripts/rec play    mp4: scripts/rec mp4";;
+  status) H record status; echo;;
+  list)
+    curl -sf -m 5 "$STATION/recordings" | python3 -c '
+import json,sys,datetime,os
+labels={}
+p=sys.argv[1]
+if os.path.exists(p):
+    for line in open(p):
+        k,_,v=line.rstrip("\n").partition("\t"); labels[k]=v
+for r in sorted(json.load(sys.stdin)["recordings"],key=lambda r:r["name"]):
+    t=datetime.datetime.fromtimestamp(int(r["name"].split("-")[0])/1000).strftime("%m-%d %H:%M:%S")
+    n=r["name"]; mb=r["sizeBytes"]/1e6
+    print(f"{t}  {mb:6.1f} MB  {n}  {labels.get(n, str())}")' "$LABELS";;
+  play)
+    name=$(resolve "${2:-latest}")
+    echo "Replay: open Recordings in the viewer and select $name"
+    open "$VIEWER";;
+  mp4)
+    name=$(resolve "${2:-latest}"); cam="${3:-wrist}"; dir="$REC_DIR/$name"; out="$dir/$cam.mp4"
+    if [[ ! -f "$out" ]]; then
+      uvx --from 'hebbian-mcap[video]==0.1.2' mcap-export "$dir/recording.mcap" "$out" --topic "/cameras/$cam/video" >/dev/null
+    fi
+    echo "$out"; open "$out";;
+  open) open "$REC_DIR/$(resolve "${2:-latest}")";;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//';;
+esac
