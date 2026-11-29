@@ -941,6 +941,9 @@ PHONE_HTML = r"""<!doctype html>
     gap: 3px;
     background: var(--ink);
   }
+  .cam-stage.grid.odd .cam-tile:first-child {
+    grid-column: 1 / -1;
+  }
   .cam-tile {
     position: relative;
     width: 100%;
@@ -1426,7 +1429,7 @@ function makeCamTile(id, track, clickable) {
 function renderCamStage() {
   const names = Array.from(camState.tracks.keys());
   const seg = $('camSeg'), stage = $('camStage');
-  stage.classList.remove('grid');
+  stage.classList.remove('grid', 'odd');
   if (!names.length) {
     seg.classList.add('hidden');
     stage.innerHTML = '<span class="cam-empty">Waiting for a camera in the room…</span>';
@@ -1452,6 +1455,7 @@ function renderCamStage() {
   stage.innerHTML = '';
   if (camState.active === '__all__' && names.length > 1) {
     stage.classList.add('grid');
+    if (names.length % 2 === 1) stage.classList.add('odd');
     names.forEach(n => stage.appendChild(makeCamTile(n, camState.tracks.get(n), true)));
     $('camStatus').textContent = `Live · ${names.length} cameras (tap any to zoom)`;
   } else {
