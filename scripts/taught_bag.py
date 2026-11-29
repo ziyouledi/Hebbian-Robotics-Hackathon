@@ -79,6 +79,8 @@ def main():
     ap.add_argument("--gemini-max-mm", type=float, default=20.0)
     ap.add_argument("--gemini-fallback-time", type=float, default=0.0, help="epoch of the pre-flight that produced --gemini-fallback-xy")
     ap.add_argument("--bag-wrong-below", type=float, default=0.020, help="stopped_short close below this = not the bag")
+    ap.add_argument("--grasp-yaw", type=float, default=None, help="override the jaw yaw (rack rotated)")
+    ap.add_argument("--grasp-tilt", type=float, default=None, help="override the approach tilt from vertical (deg, radial)")
     ap.add_argument("--grasp-dz", type=float, default=0.0, help="shift the taught grasp z (retry: -3 per attempt)")
     ap.add_argument("--lean", action="store_true", help="minimal waypoints: axis move to 20 mm short + <= 2 fine steps")
     ap.add_argument("--gemini-clear", action="store_true", help="opt-in: shift the drop pose by Gemini's clear-cup move")
@@ -139,6 +141,12 @@ def main():
         hz = math.hypot(*ob["approach"][:2]); rx, ry = b[0] - T.PAN[0], b[1] - T.PAN[1]; rn = math.hypot(rx, ry)
         ob = dict(ob, approach=[hz * rx / rn, hz * ry / rn, ob["approach"][2]])
         log(f"bag grasp shifted by ({sx}, {sy}) -> {b}, approach {ob['approach']}")
+    if a.grasp_yaw is not None or a.grasp_tilt is not None:   # rack rotated (B15: -73 deg) -> rotate the jaws with it
+        a._yaw_keep = ob["jaw_yaw_degrees"]      # transfers/hold/drop keep the taught yaw (hold unreachable at 56.5)
+        tilt0 = math.degrees(math.acos(max(-1.0, min(1.0, -ob["approach"][2]))))
+        ob = tilt_o(b[0], b[1], a.grasp_tilt if a.grasp_tilt is not None else tilt0,
+                    a.grasp_yaw if a.grasp_yaw is not None else ob["jaw_yaw_degrees"])
+        log(f"bag grasp orientation override: tilt {a.grasp_tilt} yaw {a.grasp_yaw} -> {ob}")
     hold = [float(v) for v in a.hold.split(",")]
     lifts = [float(v) for v in a.lift_z.split(",")]
     res = {"run": a.run, "result": None}
@@ -151,7 +159,7 @@ def main():
                 raise Abort(f"clear cup not located / moved too far ({clear_info['decision']}): not picking")
         cur = T.pos()
         log(f"start {cur}; bag_grasp {b} opening(taught) {B['gripper_opening']}")
-        yaw = ob["jaw_yaw_degrees"]
+        yaw = getattr(a, "_yaw_keep", ob["jaw_yaw_degrees"])
         tin = [([b[0], b[1], 150.0], tilt_o(b[0], b[1], 60, yaw)), ([b[0], b[1], 130.0], tilt_o(b[0], b[1], 40, yaw)),
                ([b[0], b[1], a.top_z], ob)]
         rb = b

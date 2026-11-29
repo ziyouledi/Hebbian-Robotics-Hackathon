@@ -1,0 +1,62 @@
+{
+ "target": "bag",
+ "ts": "184229",
+ "time": "2026-11-29 18:42:29",
+ "mode": "absolute",
+ "model": "gemini-3.8-flash",
+ "pose": "bag_grasp2",
+ "frame": "/tmp/rua-agent/gemini_calib/bag_184229.jpg",
+ "now": {
+  "gemini_px": [
+   639.4,
+   611.6
+  ],
+  "calls": [
+   [
+    641.3,
+    613.4
+   ],
+   [
+    637.4,
+    609.8
+   ]
+  ],
+  "call_spread_px": 5.3,
+  "rack_px": [
+   642.6,
+   627.5
+  ],
+  "bag_rack_px": 16.2,
+  "agree": true
+ },
+ "gemini_s": 13.44,
+ "target_xy": [
+  227.7,
+  110.6
+ ],
+ "taught_xy": [
+  344.8,
+  142.3
+ ],
+ "dmm": [
+  -117.1,
+  -31.7
+ ],
+ "d_mm": 121.3,
+ "decision": "SKIP",
+ "reason": "WARN object moved a lot (121.3 > 120.0 mm), re-teach",
+ "candidate_flags": "--shift-xy=-117.1,-31.7",
+ "flags": "",
+ "bias": {
+  "model": "constant",
+  "offset": [
+   37.80920766920903,
+   16.977183267858074
+  ],
+  "n": 2,
+  "loo_rms": 4.625564353342116,
+  "confidence": "low",
+  "fitted_at": "2026-11-29 17:19:24"
+ },
+ "total_s": 14.78
+}
