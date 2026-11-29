@@ -1,7 +1,7 @@
 """Kopitiam menu loading (`configs/menu.json`).
 
-A menu item is a name, the cup the operator sets out first (water for tea, empty for coffee),
-the robot steps that make it (steep_tea_bag, pour_milk_until with the milk or coffee jug), and a
+A menu item is a name, the cup the operator sets out first (plain water for both),
+the robot steps that make it (steep_tea_bag with the tea or coffee bag, then pour_milk_until), and a
 few ways customers say it; the ways are shown to the speech models as examples, not matched.
 """
 
@@ -23,7 +23,7 @@ class MenuItem:
     aliases: tuple[str, ...]
     base: str = "tea"        # "tea" | "coffee"
     milk: str = "normal"     # "none" | "less" | "normal" | "more"
-    cup: str = "water"       # what the operator puts under the arm first: "water" (tea) | "empty" (coffee)
+    cup: str = "water"       # what the operator puts under the arm first: "water" (bag drinks) | "empty"
     steps: tuple[dict, ...] = ()  # [{"tool": "steep_tea_bag", "args": {...}}, ...] run in order
 
     def public(self) -> dict:

@@ -47,10 +47,9 @@ python -m hackathon.hud_server --level-camera "<iPhone camera name>" --tunnel
 - 11-28 on 72 synthetic Singlish clips: listening directly got 55/60 orders right and rejected
   12/12 off-menu phrases but Ark took 6-21 s per clip; ASR + text took ~5.5 s but got 40/60.
   First thing on site: `scripts/voice_order_eval.py --only audio:gemini --only asr+text --workers 1`.
-- Orders run one at a time. Before each one the HUD says which cup to set out (plain water for teh, empty
-  for kopi) and waits for "Cup ready"; then the item's steps from `configs/menu.json` run under one lease:
-  teh = `steep_tea_bag` (+ `pour_milk_until`), kopi = `pour_milk_until(pitcher="coffee")` (+ milk). The coffee
-  jug grasp is the `coffee_jug_handle_grasp` waypoint, to be taught on site.
+- Orders run one at a time. Before each one the HUD says which cup to set out (plain water, for teh and
+  kopi) and waits for "Cup ready"; then the item's steps from `configs/menu.json` run under one lease:
+  `steep_tea_bag(beverage="tea" | "coffee")`, then `pour_milk_until` for the C drinks.
 - Try the phone page without the robot: `python -m hackathon.order_server --fake-robot --tunnel`.
 - Voice accuracy check: `scripts/gen_singlish_orders.py` makes Singlish clips with Seed TTS,
   `scripts/voice_order_eval.py` scores the pipelines on them.

@@ -1,5 +1,5 @@
 {
-  "_comment": "Kopitiam menu. Teh: the cup starts with plain water (cup=water) and the arm dips the standing tea bag; Kopi: the cup starts empty (cup=empty) and the arm pours pre-brewed coffee from the coffee jug. base + milk are what the live voice model fills in (place_order(drink, milk)); steps are run in order through HackathonRobotTools (tool name + args); target_fill_ratio is the final level, used for the phone's cup drawing. Ratios and dips are first guesses to tune on site. In Singlish O = no milk, C = evaporated milk; siew dai / ga dai / kosong are about SUGAR, which this stall does not adjust. aliases are example phrasings for the speech models, not matched literally.",
+  "_comment": "Kopitiam menu. Teh: the cup starts with plain water (cup=water) and the arm dips the standing tea bag; Kopi: same, with the folded coffee bag (steep_tea_bag beverage=coffee). base + milk are what the live voice model fills in (place_order(drink, milk)); steps are run in order through HackathonRobotTools (tool name + args); target_fill_ratio is the final level, used for the phone's cup drawing. Ratios and dips are first guesses to tune on site. In Singlish O = no milk, C = evaporated milk; siew dai / ga dai / kosong are about SUGAR, which this stall does not adjust. aliases are example phrasings for the speech models, not matched literally.",
   "items": [
     {
       "id": "teh_o",
@@ -115,14 +115,14 @@
       "name": "Kopi O",
       "description": "Coffee, no milk",
       "base": "coffee",
-      "cup": "empty",
-      "target_fill_ratio": 0.7,
+      "cup": "water",
+      "target_fill_ratio": null,
       "steps": [
         {
-          "tool": "pour_milk_until",
+          "tool": "steep_tea_bag",
           "args": {
-            "target_fill_ratio": 0.7,
-            "pitcher": "coffee"
+            "beverage": "coffee",
+            "dips": 3
           }
         }
       ],
@@ -141,14 +141,14 @@
       "name": "Kopi C, less milk",
       "description": "Coffee with a little milk",
       "base": "coffee",
-      "cup": "empty",
+      "cup": "water",
       "target_fill_ratio": 0.55,
       "steps": [
         {
-          "tool": "pour_milk_until",
+          "tool": "steep_tea_bag",
           "args": {
-            "target_fill_ratio": 0.4,
-            "pitcher": "coffee"
+            "beverage": "coffee",
+            "dips": 3
           }
         },
         {
@@ -169,14 +169,14 @@
       "name": "Kopi C",
       "description": "Coffee with milk",
       "base": "coffee",
-      "cup": "empty",
+      "cup": "water",
       "target_fill_ratio": 0.7,
       "steps": [
         {
-          "tool": "pour_milk_until",
+          "tool": "steep_tea_bag",
           "args": {
-            "target_fill_ratio": 0.4,
-            "pitcher": "coffee"
+            "beverage": "coffee",
+            "dips": 3
           }
         },
         {
@@ -199,14 +199,14 @@
       "name": "Kopi C, more milk",
       "description": "Coffee with extra milk",
       "base": "coffee",
-      "cup": "empty",
+      "cup": "water",
       "target_fill_ratio": 0.85,
       "steps": [
         {
-          "tool": "pour_milk_until",
+          "tool": "steep_tea_bag",
           "args": {
-            "target_fill_ratio": 0.4,
-            "pitcher": "coffee"
+            "beverage": "coffee",
+            "dips": 3
           }
         },
         {

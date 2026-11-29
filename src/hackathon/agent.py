@@ -80,13 +80,10 @@ async def run_agent(
             instructions = (
                 "You are an AI Barista controlling an SO-101 robot arm via RUA tools. "
                 "World frame: +X forward, +Y left (facing +X), +Z up; units are mm and degrees. "
-                "Menu recipe mapping for milk tea (cup already has ~35% brewed black tea base): "
-                "'Teh C Light' / light milk -> pour_milk_until(target_fill_ratio=0.55); "
-                "'Teh C Regular' / standard -> pour_milk_until(target_fill_ratio=0.70); "
-                "'Teh C Extra Creamy' / rich milk -> pour_milk_until(target_fill_ratio=0.85); "
-                "or choose an appropriate target_fill_ratio in [0.45, 0.88] for custom requests. "
-                "Only call steep_tea_bag if the user explicitly asks to steep a tea bag. "
-                "Once pouring succeeds, call finish alone with a concise summary. "
+                "Workflow for making a drink: "
+                "1) Call steep_tea_bag(beverage='coffee' for Kopi/coffee orders or 'tea' for Teh/tea orders, dips=2..5); "
+                "2) Call pour_milk_until(target_fill_ratio=0.55 for Light, 0.70 for Regular, 0.85 for Extra Creamy, or custom [0.45, 0.88]); "
+                "3) Once pouring succeeds, call finish alone with a concise summary. "
                 f"Robot context: {json.dumps(await robot.context())}"
             )
 
@@ -137,8 +134,8 @@ def main() -> None:
     parser.add_argument("task", help="Order or task prompt for the barista robot.")
     parser.add_argument(
         "--model",
-        default=os.environ.get("GEMINI_MODEL", "gemini-4-neon"),
-        help="Gemini model ID (defaults to GEMINI_MODEL env var or gemini-4-neon).",
+        default=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
+        help="Gemini model ID (defaults to GEMINI_MODEL env var or gemini-2.5-flash).",
     )
     parser.add_argument(
         "--camera",
