@@ -53,3 +53,12 @@
 | calib_clear_182315 | 2026-11-29 18:23:15 | calib | gemini [761.6, 330.5] hsv None ref [545.3, 384.1] | dpx None dmm [-89.0, -97.2] -> ABORT  (clear-cup calls disagree) | |
 | calib_cup_182356 | 2026-11-29 18:23:56 | absolute | gemini [683.5, 162.7] hsv [683.3, 160.6] ref None | dpx None dmm [6.8, 5.4] -> APPLY --shift-right-mm=-7.9 --deeper-mm=3.7 (ok) | |
 | calib_clear_182403 | 2026-11-29 18:24:03 | calib | gemini [544.6, 385.6] hsv None ref [545.3, 384.1] | dpx None dmm [-0.2, 1.0] -> INPLACE --clear-shift=34.6,7.4 (|d| 1.0 < 4.0 mm) | |
+| calib_bag_182711 | 2026-11-29 18:27:11 | absolute | gemini [585.6, 564.5] hsv None ref None | dpx None dmm [-77.3, -37.7] -> SKIP  (WARN object moved a lot (86.0 > 30.0 mm), re-teach) | |
+| calib_clear_182719 | 2026-11-29 18:27:19 | calib | gemini [481.9, 400.7] hsv None ref [545.3, 384.1] | dpx None dmm [24.8, 27.8] -> APPLY --clear-shift=59.4,35.2 (ok) | |
+| calib_bag_182731 | 2026-11-29 18:27:31 | absolute | gemini [590.1, 558.0] hsv None ref None | dpx None dmm [-77.5, -42.1] -> SKIP  (WARN object moved a lot (88.2 > 30.0 mm), re-teach) | |
+| calib_cup_182919 | 2026-11-29 18:29:19 | absolute | gemini [691.2, 157.0] hsv [693.3, 159.9] ref None | dpx None dmm [1.9, 3.9] -> APPLY --shift-right-mm=-4.3 --deeper-mm=0.0 (ok) | |
+| calib_clear_183105 | 2026-11-29 18:31:05 | calib | gemini [476.2, 423.4] hsv None ref [545.3, 384.1] | dpx None dmm [19.7, 40.7] -> APPLY --clear-shift=54.3,48.1 (ok) | |
+| calib_bag_183116 | 2026-11-29 18:31:16 | absolute | gemini None hsv None ref None | dpx None dmm None -> SKIP  (error: RuntimeError: gemini: no point) | |
+| calib_bag_183137 | 2026-11-29 18:31:37 | absolute | gemini [697.6, 160.6] hsv None ref None | dpx None dmm [5.5, -303.2] -> SKIP  (WARN object moved a lot (303.3 > 30.0 mm), re-teach) | |
+| calib_bag_183150 | 2026-11-29 18:31:50 | absolute | gemini None hsv None ref None | dpx None dmm None -> SKIP  (error: RuntimeError: gemini: no point) | |
+| calib_bag_183214 | 2026-11-29 18:32:14 | absolute | gemini None hsv None ref None | dpx None dmm None -> SKIP  (error: RuntimeError: gemini: no point) | |

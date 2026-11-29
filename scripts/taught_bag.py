@@ -77,6 +77,8 @@ def main():
     ap.add_argument("--max-low-mm", type=float, default=6.0, help="accept a grasp up to this far below the taught z (no up-correct)")
     ap.add_argument("--gemini", action="store_true", help="opt-in: Gemini absolute (+user_adjust) correction onto --grasp-pose")
     ap.add_argument("--gemini-max-mm", type=float, default=20.0)
+    ap.add_argument("--gemini-fallback-time", type=float, default=0.0, help="epoch of the pre-flight that produced --gemini-fallback-xy")
+    ap.add_argument("--bag-wrong-below", type=float, default=0.020, help="stopped_short close below this = not the bag")
     ap.add_argument("--grasp-dz", type=float, default=0.0, help="shift the taught grasp z (retry: -3 per attempt)")
     ap.add_argument("--lean", action="store_true", help="minimal waypoints: axis move to 20 mm short + <= 2 fine steps")
     ap.add_argument("--gemini-clear", action="store_true", help="opt-in: shift the drop pose by Gemini's clear-cup move")
@@ -101,6 +103,7 @@ def main():
         b[2] += a.grasp_dz
     clear_sh = None
     clear_info = None
+    gem_abort = None
     if a.gemini_clear and a.drop_pose:          # the clear cup moved -> drop pose follows it (no fallback: abort)
         dec, sh, calib = T.run_clear_calib(a.clear_max_mm)
         log(f"GEMINI CLEAR: {calib} -> {dec} shift {sh}")
@@ -119,9 +122,16 @@ def main():
                     ox, oy = (float(q) for q in a.shift_xy.split(","))
                     dx, dy = dx + ox, dy + oy
                 a.shift_xy = f"{dx},{dy}"
-        if not flags:
-            if a.gemini_fallback_xy and not a.shift_xy:
+        if not flags and "moved a lot" in calib:   # B14: Gemini found the bag 86 mm away -> fixed fallback grabbed the clear cup
+            gem_abort = f"Gemini located the bag beyond the {a.gemini_max_mm:g} mm cap ({calib[:110]}) -> not picking at the old spot"
+        elif not flags:
+            age = time.time() - a.gemini_fallback_time if a.gemini_fallback_time else None
+            if a.gemini_fallback_xy and not a.shift_xy and (not a.gemini_fallback_time or age <= 60.0):
                 a.shift_xy = a.gemini_fallback_xy
+            elif a.gemini_fallback_time:
+                gem_abort = f"Gemini failed and the pre-flight is {age:.0f} s old (> 60 s) -> not picking"
+            elif not a.shift_xy:
+                gem_abort = "Gemini failed and no fresh pre-flight fallback -> not picking (never the old fixed spot)"
             log(f"GEMINI: no correction applied (SKIP / > cap / failed) -> fallback shift '{a.shift_xy or 'none'}'")
     if a.shift_xy:                              # e.g. Gemini relative correction; approach re-aimed radially (5-DOF)
         sx, sy = (float(v) for v in a.shift_xy.split(","))
@@ -133,6 +143,8 @@ def main():
     lifts = [float(v) for v in a.lift_z.split(",")]
     res = {"run": a.run, "result": None}
     try:
+        if gem_abort:
+            raise Abort(gem_abort)
         if clear_info:
             res["clear"] = clear_info
             if clear_info["decision"] not in ("APPLY", "INPLACE"):
@@ -242,7 +254,10 @@ def main():
             o1 = T.opening()
             log(f"CLOSE: kind {g.get('kind')} opening {o1:.4f} (taught {B['gripper_opening']})")
             T.H("camera", "snapshot", "--out", str(out / "wrist_closed.jpg"), "wrist")
-            if a.grip_test or g.get("kind") != "stopped_short" or o1 < BAG_MIN:
+            wrong = g.get("kind") == "stopped_short" and o1 < a.bag_wrong_below   # B14: clear-cup rim = 0.0157
+            if wrong:
+                log(f"WRONG OBJECT? close {o1:.4f} < {a.bag_wrong_below} (bag 0.077-0.086) -> open in place, withdraw, abort")
+            if a.grip_test or wrong or g.get("kind") != "stopped_short" or o1 < BAG_MIN:
                 # empty close: get safely out; StoppedShort on the exit is NOT fatal (near the reach limit)
                 T.gripper(a.open)
                 if a.axis:
@@ -252,7 +267,7 @@ def main():
                         soft_move(T, p_, o_, 10, "exit up", min_open=0.0)
                 else:
                     soft_move(T, [b[0], b[1], zc + a.hover_dz], ob, 6, "retreat up", min_open=0.0)
-                res["result"] = "GRIP_TEST" if a.grip_test else "BAG_MISSED"
+                res["result"] = "GRIP_TEST" if a.grip_test else ("BAG_WRONG_OBJECT" if wrong else "BAG_MISSED")
                 res["close"] = {"kind": g.get("kind"), "opening": o1}
                 log(f"BAG_MISSED: close {g.get('kind')} opening {o1:.4f}; opened and withdrawn to {T.pos()}")
                 return

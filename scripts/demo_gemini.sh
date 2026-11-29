@@ -13,15 +13,16 @@ B=${1:-B13}; A=${2:-A24}; DRY=${3:-}
 res() { python3 -c "import json;print(json.load(open('/tmp/rua-agent/taught/$1/result.json'))['result'])"; }
 
 # pre-flight bag detection (arm parked): its shift is the fallback if Gemini fails at grasp time (same run, < 60 s old)
-FB=-16.5,-0.5
-if [ -z "$DRY" ] || [ "${PREFLIGHT:-1}" = 1 ]; then
-  pf=$(.venv/bin/python scripts/gemini_calib.py --target bag --mode absolute --apply-max-mm 30 --timeout 30 2>/dev/null | tee /dev/stderr | sed -n 's/^FLAGS --shift-xy=//p')
-  [ -n "$pf" ] && FB=$pf
-  echo "PRE-FLIGHT bag fallback shift: $FB"
-fi
+# B14: detections need a clear overview -> park the (empty) arm at home first
+.venv/bin/python scripts/park_home.py $DRY || { echo "CHAIN ABORT: could not park"; exit 1; }
+# B14 lesson: never fall back to the old fixed spot. No pre-flight shift -> no fallback (a Gemini failure aborts the pick).
+pf=$(.venv/bin/python scripts/gemini_calib.py --target bag --mode absolute --apply-max-mm 30 --timeout 30 2>/dev/null | tee /dev/stderr | sed -n 's/^FLAGS --shift-xy=//p')
+PFT=$(date +%s)
+if [ -n "$pf" ]; then FBARG=(--gemini-fallback-xy=$pf --gemini-fallback-time $PFT); else FBARG=(); fi
+echo "PRE-FLIGHT bag shift: ${pf:-none (no fallback)}"
 for k in 0 1 2; do
   RB=$B; [ $k -gt 0 ] && RB=${B}r$k
-  .venv/bin/python scripts/taught_bag.py --run "$RB" --gemini --gemini-max-mm 30 --gemini-clear --lean --gemini-fallback-xy=$FB \
+  .venv/bin/python scripts/taught_bag.py --run "$RB" --gemini --gemini-max-mm 30 --gemini-clear --lean ${FBARG[@]} \
     --grasp-pose bag_grasp2 --axis 75 --sag-ff 14 --grasp-dz $(( -3 * k )) $DRY
   rb=$(res $RB); echo "CHAIN: $RB -> $rb"
   [ "$rb" = BAG_MISSED ] && { echo "RECOVERY: bag missed -> re-detect, grasp $(( 3 * (k + 1) )) mm lower"; sleep 2; continue; }

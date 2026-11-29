@@ -1,0 +1,51 @@
+{
+ "target": "clear",
+ "ts": "182719",
+ "time": "2026-11-29 18:27:19",
+ "mode": "calib",
+ "model": "gemini-3.8-flash",
+ "pose": "bag_drop",
+ "frame": "/tmp/rua-agent/gemini_calib/clear_182719.jpg",
+ "now": {
+  "gemini_px": [
+   481.9,
+   400.7
+  ],
+  "calls": [
+   [
+    482.6,
+    399.6
+   ],
+   [
+    481.3,
+    401.8
+   ]
+  ],
+  "call_spread_px": 2.6,
+  "agree": true
+ },
+ "gemini_s": 10.03,
+ "plate_shift_mm": [
+  24.5,
+  27.5
+ ],
+ "plate_check": "ok",
+ "total_shift_mm": [
+  59.4,
+  35.2
+ ],
+ "ref_px": [
+  545.3,
+  384.1
+ ],
+ "dmm": [
+  24.8,
+  27.8
+ ],
+ "d_mm": 37.2,
+ "decision": "APPLY",
+ "reason": "ok",
+ "annotated": "/tmp/rua-agent/gemini_calib/clear_182719_annot.jpg",
+ "flags": "--clear-shift=59.4,35.2",
+ "total_s": 11.49
+}
