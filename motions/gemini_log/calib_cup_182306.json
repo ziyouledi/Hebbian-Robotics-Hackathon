@@ -1,0 +1,62 @@
+{
+ "target": "cup",
+ "ts": "182306",
+ "time": "2026-11-29 18:23:06",
+ "mode": "absolute",
+ "model": "gemini-3.8-flash",
+ "pose": "cup_grasp_a22",
+ "frame": "/tmp/rua-agent/gemini_calib/cup_182306.jpg",
+ "now": {
+  "gemini_px": [
+   682.2,
+   160.6
+  ],
+  "calls": [
+   [
+    682.2,
+    160.6
+   ]
+  ],
+  "hsv_px": [
+   683.5,
+   160.5
+  ],
+  "gemini_hsv_px": 1.2,
+  "hsv_agree": true,
+  "agree": true
+ },
+ "gemini_s": 3.47,
+ "rim_px": [
+  628.5,
+  111.6
+ ],
+ "target_xy": [
+  325.8,
+  -133.2
+ ],
+ "taught_xy": [
+  321.8,
+  -140.1
+ ],
+ "dmm": [
+  4.0,
+  6.9
+ ],
+ "d_mm": 8.0,
+ "decision": "APPLY",
+ "reason": "ok",
+ "candidate_flags": "--shift-right-mm=-7.9 --deeper-mm=0.5",
+ "flags": "--shift-right-mm=-7.9 --deeper-mm=0.5",
+ "bias": {
+  "model": "rim_model",
+  "offset": [
+   8.550743723556744,
+   9.167645445055703
+  ],
+  "n": 1,
+  "loo_rms": 0.0,
+  "confidence": "low",
+  "fitted_at": "2026-11-29 17:19:24"
+ },
+ "total_s": 9.22
+}

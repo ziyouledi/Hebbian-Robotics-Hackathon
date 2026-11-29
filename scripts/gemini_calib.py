@@ -336,6 +336,12 @@ def main(argv=None):
                     print(f"WARN clear: Gemini shift {np.round(dmm, 1)} vs pink plate shift {np.round(pd, 1)} differ > {PLATE_AGREE_MM} mm")
             else:
                 rec["plate_check"] = "no plate"
+            if not m["agree"] and rec.get("plate_shift_mm") is not None:
+                # B13/A24: with the bag in the clear cup one Gemini call jumped 450 px -> deterministic plate centroid
+                dmm = np.asarray(rec["plate_shift_mm"], float)
+                dec, why = clear_decide(dmm, True, a.apply_max_mm)
+                why = f"Gemini calls disagree -> pink plate centroid shift; {why}"
+                rec["source"] = "plate"
             tot = clear_total_shift(ref, dmm) if dec in ("APPLY", "INPLACE") else np.zeros(2)
             if dec == "INPLACE":
                 dmm_eff = np.zeros(2); tot = clear_total_shift(ref, dmm_eff)

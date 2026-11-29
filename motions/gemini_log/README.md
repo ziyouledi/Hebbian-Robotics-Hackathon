@@ -41,3 +41,15 @@
 | calib_clear_181731 | 2026-11-29 18:17:31 | calib | gemini [544.0, 384.1] hsv None ref [545.3, 384.1] | dpx None dmm [0.6, 0.4] -> INPLACE --clear-shift=34.6,7.4 (|d| 0.7 < 4.0 mm) | |
 | calib_clear_181757 | 2026-11-29 18:17:57 | calib | gemini [544.6, 382.3] hsv None ref [545.3, 384.1] | dpx None dmm [1.0, -0.7] -> INPLACE --clear-shift=34.6,7.4 (|d| 1.2 < 4.0 mm) | |
 | calib_bag_181812 | 2026-11-29 18:18:12 | absolute | gemini [410.2, 578.2] hsv None ref None | dpx None dmm [1.9, 21.2] -> APPLY --shift-xy=1.9,21.2 (ok) | |
+| calib_bag_181930 | 2026-11-29 18:19:30 | absolute | gemini [455.0, 584.3] hsv None ref None | dpx None dmm [-21.3, 10.7] -> APPLY --shift-xy=-21.3,10.7 (ok) | |
+| calib_clear_181953 | 2026-11-29 18:19:53 | calib | gemini [543.4, 384.1] hsv None ref [545.3, 384.1] | dpx None dmm [0.9, 0.6] -> INPLACE --clear-shift=34.6,7.4 (|d| 1.1 < 4.0 mm) | |
+| calib_clear_182013 | 2026-11-29 18:20:13 | calib | gemini [542.1, 382.0] hsv None ref [545.3, 384.1] | dpx None dmm [2.3, -0.1] -> INPLACE --clear-shift=34.6,7.4 (|d| 2.3 < 4.0 mm) | |
+| calib_bag_182023 | 2026-11-29 18:20:23 | absolute | gemini [459.5, 582.5] hsv None ref None | dpx None dmm [-22.8, 8.5] -> APPLY --shift-xy=-22.8,8.5 (ok) | |
+| calib_cup_182051 | 2026-11-29 18:20:51 | absolute | gemini [683.5, 160.6] hsv [682.7, 160.3] ref None | dpx None dmm [3.7, 6.7] -> APPLY --shift-right-mm=-7.6 --deeper-mm=0.3 (ok) | |
+| calib_clear_182101 | 2026-11-29 18:21:01 | calib | gemini [541.4, 382.3] hsv None ref [545.3, 384.1] | dpx None dmm [2.5, 0.3] -> INPLACE --clear-shift=34.6,7.4 (|d| 2.5 < 4.0 mm) | |
+| calib_clear_182116 | 2026-11-29 18:21:16 | calib | gemini [542.1, 386.3] hsv None ref [545.3, 384.1] | dpx None dmm [0.8, 2.1] -> INPLACE --clear-shift=34.6,7.4 (|d| 2.3 < 4.0 mm) | |
+| calib_bag_182125 | 2026-11-29 18:21:25 | absolute | gemini None hsv None ref None | dpx None dmm None -> SKIP  (error: RuntimeError: gemini: no point) | |
+| calib_cup_182306 | 2026-11-29 18:23:06 | absolute | gemini [682.2, 160.6] hsv [683.5, 160.5] ref None | dpx None dmm [4.0, 6.9] -> APPLY --shift-right-mm=-7.9 --deeper-mm=0.5 (ok) | |
+| calib_clear_182315 | 2026-11-29 18:23:15 | calib | gemini [761.6, 330.5] hsv None ref [545.3, 384.1] | dpx None dmm [-89.0, -97.2] -> ABORT  (clear-cup calls disagree) | |
+| calib_cup_182356 | 2026-11-29 18:23:56 | absolute | gemini [683.5, 162.7] hsv [683.3, 160.6] ref None | dpx None dmm [6.8, 5.4] -> APPLY --shift-right-mm=-7.9 --deeper-mm=3.7 (ok) | |
+| calib_clear_182403 | 2026-11-29 18:24:03 | calib | gemini [544.6, 385.6] hsv None ref [545.3, 384.1] | dpx None dmm [-0.2, 1.0] -> INPLACE --clear-shift=34.6,7.4 (|d| 1.0 < 4.0 mm) | |

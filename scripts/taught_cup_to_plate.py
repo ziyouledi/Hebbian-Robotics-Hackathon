@@ -128,8 +128,19 @@ def release_dip_mm(dip_mm: float) -> float:
     return dip_mm if dip_mm and dip_mm > 0 else 10.0
 
 
-def run_gemini_calib(target, pose, max_mm=20.0, timeout=30.0):
-    """--gemini: gemini_calib absolute on a fresh overview frame -> (flags str, record path). Never raises."""
+def run_gemini_calib(target, pose, max_mm=20.0, timeout=30.0, retries=1):
+    """--gemini: gemini_calib absolute on a fresh overview frame -> (flags str, CALIB line). Never raises.
+    B13: Gemini returned no point once -> retry (bounded) on errors only (not on a SKIP decision)."""
+    flags, calib = _gemini_calib_once(target, pose, max_mm, timeout)
+    for _ in range(retries):
+        if flags or "error" not in calib:
+            break
+        log(f"GEMINI retry after: {calib[:120]}")
+        flags, calib = _gemini_calib_once(target, pose, max_mm, timeout)
+    return flags, calib
+
+
+def _gemini_calib_once(target, pose, max_mm, timeout):
     import subprocess
     try:
         r = subprocess.run([sys.executable, str(ROOT / "scripts/gemini_calib.py"), "--target", target, "--mode", "absolute",

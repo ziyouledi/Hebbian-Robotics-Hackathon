@@ -74,3 +74,11 @@ def test_parse_clear_and_reaim():
     assert T.parse_clear("CALIB clear -> SKIP (error)\nFLAGS\n")[0] == "ABORT"
     o = T.reaim({"approach": [1.0, 0.0, 0.0], "jaw_yaw_degrees": 0.0}, [38.8, 100.0])
     assert np.allclose(o["approach"], [0.0, 1.0, 0.0])
+
+
+def test_pink_centroid_synthetic():
+    img = np.zeros((720, 1280, 3), np.uint8)
+    import cv2
+    cv2.circle(img, (600, 450), 90, (180, 60, 255), -1)   # BGR pink
+    c = gc.pink_centroid(img)
+    assert c is not None and abs(c[0] - 600) < 2 and abs(c[1] - 450) < 2
