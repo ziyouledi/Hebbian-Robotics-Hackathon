@@ -90,7 +90,7 @@ def detect_color_sticker(
         # Bright / neon green matte label (avoids yellow robot arm H~20-32 & royal-blue card H~100-135)
         mask = cv2.inRange(hsv, np.array([38, 80, 55]), np.array([86, 255, 255]))
     elif color == "orange":
-        # Orange/amber tab (H~20) on the scoop handle. H 14-23 stays clear of the lime tab and the Lipton
+        # Orange/amber tab (H~20) on the coffee bag. H 14-23 stays clear of the lime tab and the Lipton
         # yellow label (H~26+) and the green/magenta/blue labels; S/V floors skip white props and the dim
         # brown coffee pouch (H~13, V<130). Margins are a few hue steps: re-measure under venue light.
         mask = cv2.inRange(hsv, np.array([14, 120, 120]), np.array([23, 255, 255]))

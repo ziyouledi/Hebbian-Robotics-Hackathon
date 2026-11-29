@@ -208,7 +208,7 @@ def test_tripped_wrist_camera_scan_stops_before_looking_or_planning(layout):
     rig = FakeRig({2: ResultOutcome.TRIPPED})  # open gripper, search pose, then the first scan
     tools, planned_after = make_tools(rig, layout, wrist_frame_provider=lambda: frames.append(1))
     out = run(tools, "steep_tea_bag", beverage="coffee", dips=2)
-    assert out.is_error and out.data["failed_step"] == "wrist-camera scan 1/2 for the green sticker"
+    assert out.is_error and out.data["failed_step"] == "wrist-camera scan 1/2 for the orange sticker"
     assert len(rig.sent) == 3 and not frames and planned_after == [2]
 
 

@@ -295,16 +295,14 @@ def build_barista_mjspec() -> mujoco.MjSpec:
     handle.conaffinity = 3
     handle.condim = 4
     handle.friction = [2.6, 0.10, 0.03]
-    # Orange sticky-tab strip on top of the flat scoop handle for wrist-camera Eye-in-Hand centering.
-    # Orange, not green: the coffee bag is green and both are in view on the wide bag scan.
-    # The on-hand tab is OpenCV hue ~20 (photo, white-balanced). The sim's two lights over-expose bright
-    # colors and clip orange to yellow, so this RGBA is darker: it renders at hue ~19 in the wrist camera.
+    # Matte neon-green strip sticker on top of the flat scoop handle for wrist-camera Eye-in-Hand centering.
+    # The coffee bag is orange, so the two never share a color on the wide bag scan.
     handle_sticker = scoop.add_geom(
         name="scoop_handle_sticker",
         type=mujoco.mjtGeom.mjGEOM_BOX,
         size=[0.013, 0.0055, 0.0005],
         pos=[-0.0535, 0.0, 0.0424],
-        rgba=[0.62, 0.46, 0.18, 1.0],
+        rgba=[0.10, 0.94, 0.18, 1.0],
         mass=1e-5,
     )
     handle_sticker.contype = 4
@@ -322,7 +320,9 @@ def build_barista_mjspec() -> mujoco.MjSpec:
             0.075,
             [0.46, 0.35, 0.26, 1.0],
             [0.38, 0.28, 0.20, 1.0],
-            [0.10, 0.94, 0.18, 1.0],
+            # Orange tab (on-hand tab is OpenCV hue ~20). The sim's lights over-expose bright orange to
+            # yellow, so this RGBA is darker: it renders at hue ~19 in the wrist camera.
+            [0.62, 0.46, 0.18, 1.0],
             (-0.0038, 0.0044),
         ),
         (

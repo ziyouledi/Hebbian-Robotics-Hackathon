@@ -500,9 +500,9 @@ class HackathonRobotTools(RobotTools):
                 back_mm = float(grasp_spec.get("approach_back_mm", 45.0))
                 slide_under_mm = float(grasp_spec.get("slide_under_mm", 4.3))
 
-                # 2) Eye-in-Hand wrist-camera centering on the orange handle sticker!
+                # 2) Eye-in-Hand wrist-camera centering on the neon-green handle sticker!
                 gx, gy, servo_ok = await self._visual_servo_vertical_wrist(
-                    nom_gx, nom_gy, gz, color="orange"
+                    nom_gx, nom_gy, gz, color="green"
                 )
 
                 rad_dx = max(10.0, gx - 38.8)
@@ -796,11 +796,11 @@ class HackathonRobotTools(RobotTools):
         discard = wps.get("used_bag_discard", {"x_mm": 240.0, "y_mm": -120.0, "z_mm": 115.0})
 
         # Eye-in-Hand wrist-camera search across the bag-box zone:
-        # 'coffee' -> neon-green sticker; 'tea' -> neon-magenta sticker (handles ±35mm shifts & full box swaps!)
+        # 'coffee' -> orange sticker; 'tea' -> neon-magenta sticker (handles ±35mm shifts & full box swaps!)
         hover_mm = float(tea.get("hover_mm", 80.0))
         lat_clear_mm = float(tea.get("lateral_clear_mm", 3.8))
         nom_tx, nom_ty, tz = float(tea["x_mm"]), float(tea["y_mm"]), float(tea["z_mm"])
-        sticker_color: StickerColor = "green" if args.beverage == "coffee" else "magenta"
+        sticker_color: StickerColor = "orange" if args.beverage == "coffee" else "magenta"
 
         leased_arm = self.lease.arm(self.arm)
         bag = f"{args.beverage} bag"

@@ -1,8 +1,9 @@
 """Each sticker color must pick out its own sticker and nothing else in the wrist-camera scene.
 
 Colors are the sim's RGBA values (src/hackathon/mujoco_sim.py) plus the on-hand sticky tabs
-(white-balanced from a photo). The scoop sticker is a bigger blob than the coffee-bag dot, which is
-what made the largest-green-blob detector pick the scoop when both were green.
+(white-balanced from a photo). The scoop strip is a bigger blob than the coffee-bag dot, which is
+what made the largest-green-blob detector pick the scoop when both were green; now the scoop is
+green and the coffee bag orange.
 """
 
 import numpy as np
@@ -20,9 +21,9 @@ SCENE_RGB = {
     "cyan_coaster": (0.15, 0.72, 0.85),
     "grey_scoop": (0.26, 0.28, 0.30),
 }
-GREEN = (0.10, 0.94, 0.18)  # coffee bag dot, cup base strip
+GREEN = (0.10, 0.94, 0.18)  # scoop handle strip, cup base strip
 MAGENTA = (0.94, 0.14, 0.78)  # tea bag dot
-ORANGE = (0.95, 0.74, 0.33)  # scoop handle strip
+ORANGE = (0.95, 0.74, 0.33)  # coffee bag dot
 
 
 def _bgr(rgb, scale=1.0):
@@ -36,9 +37,9 @@ def _scene(scale=1.0):
     for rgb in SCENE_RGB.values():
         img[300:480, x : x + 80] = _bgr(rgb, scale)
         x += 80
-    img[60:80, 40:80] = _bgr(GREEN, scale)  # coffee dot, 20x40 = 800 px
+    img[60:80, 40:80] = _bgr(ORANGE, scale)  # coffee dot, 20x40 = 800 px
     img[60:80, 300:340] = _bgr(MAGENTA, scale)  # tea dot
-    img[150:190, 420:560] = _bgr(ORANGE, scale)  # scoop strip, 40x140 = 5600 px (bigger than the dot)
+    img[150:190, 420:560] = _bgr(GREEN, scale)  # scoop strip, 40x140 = 5600 px (bigger than the dot)
     return img
 
 
@@ -48,9 +49,9 @@ def test_each_color_finds_only_its_own_sticker(scale):
     green = detect_color_sticker(img, color="green")
     magenta = detect_color_sticker(img, color="magenta")
     orange = detect_color_sticker(img, color="orange")
-    assert green is not None and (green.cx, green.cy) == pytest.approx((59.5, 69.5), abs=2)
+    assert orange is not None and (orange.cx, orange.cy) == pytest.approx((59.5, 69.5), abs=2)
     assert magenta is not None and (magenta.cx, magenta.cy) == pytest.approx((319.5, 69.5), abs=2)
-    assert orange is not None and (orange.cx, orange.cy) == pytest.approx((489.5, 169.5), abs=2)
+    assert green is not None and (green.cx, green.cy) == pytest.approx((489.5, 169.5), abs=2)
 
 
 @pytest.mark.parametrize("scale", [1.0, 0.75, 0.55])
