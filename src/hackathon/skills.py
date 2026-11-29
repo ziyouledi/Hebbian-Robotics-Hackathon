@@ -357,7 +357,14 @@ class HackathonRobotTools(RobotTools):
 
             s_box = None if (step_idx == 0 and initial_scan_xy is not None) else (75, 50, 565, 390)
             det = detect_color_sticker(
-                frame, color=color, min_area_px=15.0, search_box=s_box
+                frame,
+                color=color,
+                min_area_px=15.0,
+                search_box=s_box,
+                # Several same-colour stickers can be in view (the green scoop strip outsizes the
+                # green coffee-bag dot): servo to the one nearest the expected image position,
+                # not the largest blob.
+                prefer_xy=(u_ref, v_ref),
             )
             if det is None:
                 return (cur_gx, cur_gy, matched)
