@@ -19,6 +19,9 @@ anything is queued.
 
 Standalone (no robot, for trying the phone page):
     python -m hackathon.order_server --fake-robot --tunnel
+Gemini as the brain on the real-arm task runner (hackathon.real.planner): each order -> Gemini plan over
+tasks/*.json -> scripts/run_task.py per task. offline/dry-run send no motion; live moves the arm:
+    python -m hackathon.order_server --planner offline
 """
 
 from __future__ import annotations
@@ -1540,18 +1543,28 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8090)
     ap.add_argument("--menu", type=Path, default=DEFAULT_MENU_PATH)
     ap.add_argument("--fake-robot", action="store_true", help="Pretend each pour takes 6 s (no RUA station).")
+    ap.add_argument("--planner", choices=["offline", "dry-run", "live"], default=None,
+                    help="Gemini plans each order over tasks/*.json and runs scripts/run_task.py in this mode "
+                         "(offline/dry-run: no motion; live: MOVES THE ARM).")
     ap.add_argument("--tunnel", action="store_true", help="Open a Cloudflare quick tunnel and print a QR code.")
     args = ap.parse_args()
-    if not args.fake_robot:
-        raise SystemExit("Standalone mode only supports --fake-robot; for the real arm run hackathon.hud_server --order-port.")
+    if not args.fake_robot and not args.planner:
+        raise SystemExit("Standalone mode needs --fake-robot or --planner MODE; for the sim arm run hackathon.hud_server --order-port.")
 
     def fake_pour(order) -> str:
         time.sleep(6)
         return f"(fake) poured to {order.item.target_fill_ratio:.0%}"
 
-    queue = OrderQueue(fake_pour).start()
+    if args.planner:
+        from hackathon.real.planner import make_order_executor
+
+        queue = OrderQueue(make_order_executor(args.planner)).start()
+        mode = f"Gemini planner, {args.planner}"
+    else:
+        queue = OrderQueue(fake_pour).start()
+        mode = "fake robot"
     serve_orders(OrderApp(load_menu(args.menu), queue), args.port)
-    print(f"Phone ordering on http://127.0.0.1:{args.port}/order (fake robot)")
+    print(f"Phone ordering on http://127.0.0.1:{args.port}/order ({mode})")
     if args.tunnel:
         proc, url = start_tunnel(args.port)
         import segno
