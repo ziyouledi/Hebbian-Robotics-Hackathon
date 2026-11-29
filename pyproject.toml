@@ -23,6 +23,12 @@ sim = [
 vision = [
     "opencv-python-headless>=4.10",
 ]
+order = [  # phone ordering: hud_server --order-port, order_server
+    "aiohttp>=3.9",
+    "websockets>=13",
+    "certifi",
+    "segno>=1.6",
+]
 train = [
     "torch>=2.5",
     "torchvision>=0.20",

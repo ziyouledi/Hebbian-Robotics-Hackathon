@@ -34,7 +34,7 @@ import cv2
 import numpy as np
 
 DetectionMode = Literal["auto", "reference", "blue_bg", "onnx_seg"]
-StickerColor = Literal["green", "magenta"]
+StickerColor = Literal["green", "magenta", "orange"]
 
 DEFAULT_ONNX_PATHS = (
     Path(__file__).resolve().parent.parent.parent / "artifacts" / "liquid_seg.onnx",
@@ -89,6 +89,11 @@ def detect_color_sticker(
     if color == "green":
         # Bright / neon green matte label (avoids yellow robot arm H~20-32 & royal-blue card H~100-135)
         mask = cv2.inRange(hsv, np.array([38, 80, 55]), np.array([86, 255, 255]))
+    elif color == "orange":
+        # Orange/amber tab (H~20) on the coffee bag. H 14-23 stays clear of the lime tab and the Lipton
+        # yellow label (H~26+) and the green/magenta/blue labels; S/V floors skip white props and the dim
+        # brown coffee pouch (H~13, V<130). Margins are a few hue steps: re-measure under venue light.
+        mask = cv2.inRange(hsv, np.array([14, 120, 120]), np.array([23, 255, 255]))
     else:
         # Neon pink / magenta matte label (avoids Lipton red H~0-10/175-180 & brown coffee)
         mask = cv2.inRange(hsv, np.array([140, 80, 60]), np.array([172, 255, 255]))

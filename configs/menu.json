@@ -1,0 +1,238 @@
+{
+  "_comment": "Kopitiam menu. Teh: the cup starts with plain water (cup=water) and the arm dips the standing tea bag; Kopi: same, with the folded coffee bag (steep_tea_bag beverage=coffee). base + milk are what the live voice model fills in (place_order(drink, milk)); steps are run in order through HackathonRobotTools (tool name + args); target_fill_ratio is the final level, used for the phone's cup drawing. Ratios and dips are first guesses to tune on site. In Singlish O = no milk, C = evaporated milk; siew dai / ga dai / kosong are about SUGAR, which this stall does not adjust. aliases are example phrasings for the speech models, not matched literally.",
+  "items": [
+    {
+      "id": "teh_o",
+      "name": "Teh O",
+      "description": "Tea, no milk",
+      "base": "tea",
+      "cup": "water",
+      "target_fill_ratio": null,
+      "steps": [
+        {
+          "tool": "steep_tea_bag",
+          "args": {
+            "dips": 3
+          }
+        }
+      ],
+      "aliases": [
+        "teh o",
+        "teh oh",
+        "black tea",
+        "tea without milk",
+        "teh o kosong",
+        "teh o peng"
+      ],
+      "milk": "none"
+    },
+    {
+      "id": "teh_c_less_milk",
+      "name": "Teh C, less milk",
+      "description": "Tea with a little milk",
+      "base": "tea",
+      "cup": "water",
+      "target_fill_ratio": 0.6,
+      "steps": [
+        {
+          "tool": "steep_tea_bag",
+          "args": {
+            "dips": 3
+          }
+        },
+        {
+          "tool": "pour_milk_until",
+          "args": {
+            "target_fill_ratio": 0.6
+          }
+        }
+      ],
+      "aliases": [
+        "teh c less milk",
+        "milk tea with less milk"
+      ],
+      "milk": "less"
+    },
+    {
+      "id": "teh_c",
+      "name": "Teh C",
+      "description": "Tea with milk",
+      "base": "tea",
+      "cup": "water",
+      "target_fill_ratio": 0.7,
+      "steps": [
+        {
+          "tool": "steep_tea_bag",
+          "args": {
+            "dips": 3
+          }
+        },
+        {
+          "tool": "pour_milk_until",
+          "args": {
+            "target_fill_ratio": 0.7
+          }
+        }
+      ],
+      "aliases": [
+        "teh c",
+        "teh see",
+        "milk tea",
+        "normal teh c"
+      ],
+      "milk": "normal"
+    },
+    {
+      "id": "teh_c_more_milk",
+      "name": "Teh C, more milk",
+      "description": "Tea with extra milk",
+      "base": "tea",
+      "cup": "water",
+      "target_fill_ratio": 0.85,
+      "steps": [
+        {
+          "tool": "steep_tea_bag",
+          "args": {
+            "dips": 3
+          }
+        },
+        {
+          "tool": "pour_milk_until",
+          "args": {
+            "target_fill_ratio": 0.85
+          }
+        }
+      ],
+      "aliases": [
+        "teh c more milk",
+        "teh c extra milk",
+        "milk tea with extra milk"
+      ],
+      "milk": "more"
+    },
+    {
+      "id": "kopi_o",
+      "name": "Kopi O",
+      "description": "Coffee, no milk",
+      "base": "coffee",
+      "cup": "water",
+      "target_fill_ratio": null,
+      "steps": [
+        {
+          "tool": "steep_tea_bag",
+          "args": {
+            "beverage": "coffee",
+            "dips": 3
+          }
+        }
+      ],
+      "aliases": [
+        "kopi o",
+        "kopi oh",
+        "black coffee",
+        "coffee without milk",
+        "kopi o kosong",
+        "kopi o peng"
+      ],
+      "milk": "none"
+    },
+    {
+      "id": "kopi_c_less_milk",
+      "name": "Kopi C, less milk",
+      "description": "Coffee with a little milk",
+      "base": "coffee",
+      "cup": "water",
+      "target_fill_ratio": 0.6,
+      "steps": [
+        {
+          "tool": "steep_tea_bag",
+          "args": {
+            "beverage": "coffee",
+            "dips": 3
+          }
+        },
+        {
+          "tool": "pour_milk_until",
+          "args": {
+            "target_fill_ratio": 0.6
+          }
+        }
+      ],
+      "aliases": [
+        "kopi c less milk",
+        "coffee with less milk"
+      ],
+      "milk": "less"
+    },
+    {
+      "id": "kopi_c",
+      "name": "Kopi C",
+      "description": "Coffee with milk",
+      "base": "coffee",
+      "cup": "water",
+      "target_fill_ratio": 0.7,
+      "steps": [
+        {
+          "tool": "steep_tea_bag",
+          "args": {
+            "beverage": "coffee",
+            "dips": 3
+          }
+        },
+        {
+          "tool": "pour_milk_until",
+          "args": {
+            "target_fill_ratio": 0.7
+          }
+        }
+      ],
+      "aliases": [
+        "kopi c",
+        "kopi see",
+        "coffee with milk",
+        "normal kopi c"
+      ],
+      "milk": "normal"
+    },
+    {
+      "id": "kopi_c_more_milk",
+      "name": "Kopi C, more milk",
+      "description": "Coffee with extra milk",
+      "base": "coffee",
+      "cup": "water",
+      "target_fill_ratio": 0.85,
+      "steps": [
+        {
+          "tool": "steep_tea_bag",
+          "args": {
+            "beverage": "coffee",
+            "dips": 3
+          }
+        },
+        {
+          "tool": "pour_milk_until",
+          "args": {
+            "target_fill_ratio": 0.85
+          }
+        }
+      ],
+      "aliases": [
+        "kopi c more milk",
+        "kopi c extra milk",
+        "coffee with extra milk"
+      ],
+      "milk": "more"
+    }
+  ],
+  "asr_hotwords": [
+    "Teh",
+    "Teh O",
+    "Teh C",
+    "Kopi",
+    "Kopi O",
+    "Kopi C",
+    "less milk",
+    "more milk",
+    "kopitiam"
+  ]
+}

@@ -8,8 +8,9 @@ run_action_sequence, preview_pose, state, and lease-free station.arm(...).stop()
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 import json
+import logging
 import math
 from pathlib import Path
 import time
@@ -98,6 +99,51 @@ class PourMilkUntilArgs(BaseModel):
 class FinishArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: str
+
+
+_log = logging.getLogger(__name__)
+
+# Outcomes that count as "arrived": completed, or stopped_short (the reference finished but a
+# loaded servo did not settle inside the tolerance), the same pair the pour-ready and
+# upright-recovery checks accept. Anything else (tripped, stopped, faulted, rejected, timed
+# out, ...) leaves the arm somewhere the rest of the skill was not planned from.
+_MOTION_OK = (ResultOutcome.COMPLETED, ResultOutcome.STOPPED_SHORT)
+
+
+class MotionStepFailed(RuntimeError):
+    """A commanded arm/gripper motion did not finish, so the skill must not send the next one."""
+
+    def __init__(self, step: str, outcome: ResultOutcome, detail: str | None) -> None:
+        self.step, self.outcome, self.detail = step, outcome, detail
+        super().__init__(
+            f"motion step '{step}' ended {outcome.value} ({detail}); aborted there, no further arm "
+            "or gripper command was sent and the arm is left where it stopped for a person to check"
+        )
+
+
+async def _must_finish(step: str, command: Awaitable[Any]) -> Any:
+    """Await one motion command and raise MotionStepFailed unless it finished.
+
+    Not for motions the skill ends on purpose with stop() (the pour tilt): those end `stopped`.
+    Callers must not move, re-home or open the gripper in response: the stop may be an operator
+    or safety stop, the path home from an arbitrary pose is unverified, and the gripper may hold a
+    hot wet bag or a full scoop.
+    """
+    result = await command
+    if result.outcome not in _MOTION_OK:
+        raise MotionStepFailed(step, result.outcome, result.detail)
+    if result.outcome is not ResultOutcome.COMPLETED:
+        _log.warning("motion step '%s' ended %s (%s); continuing", step, result.outcome.value, result.detail)
+    return result
+
+
+def _skill_error(call: RobotToolCall, skill: str, exc: Exception) -> RobotToolResult:
+    """The skill broke off part-way. `interrupted` ends the Gemini loop (ToolTurn.should_stop)
+    instead of letting the model retry: every skill starts by opening the gripper."""
+    data: Any = str(exc)
+    if isinstance(exc, MotionStepFailed):
+        data = {"failed_step": exc.step, "outcome": exc.outcome.value, "detail": exc.detail}
+    return RobotToolResult(call, f"{skill} error: {exc}", is_error=True, interrupted=True, data=data)
 
 
 async def _wait_until_holding(
@@ -348,7 +394,10 @@ class HackathonRobotTools(RobotTools):
             # Force wrist_roll to -87° neighborhood so wrist camera is ON TOP (never +93° upside-down)!
             if scan_joints[4] > 0.0:
                 scan_joints[4] -= math.pi
-            await leased_arm.move_to_joints(scan_joints, max_joint_speed=1.3)
+            await _must_finish(
+                f"wrist-camera scan {step_idx + 1}/2 for the {color} sticker",
+                leased_arm.move_to_joints(scan_joints, max_joint_speed=1.3),
+            )
             await asyncio.sleep(0.08)
 
             frame = self._wrist_frame_provider()
@@ -439,9 +488,10 @@ class HackathonRobotTools(RobotTools):
         try:
             if not already_holding and grasp_spec:
                 # 1) Start with gripper open & contact faces VERTICAL (wrist_roll ~ -87° -> wrist camera ON TOP!)
-                await leased_arm.set_gripper(1.0)
-                await leased_arm.move_to_joints(
-                    [0.0, -0.55, 0.75, 0.0, -1.52], max_joint_speed=1.3
+                await _must_finish("open gripper before scoop pick", leased_arm.set_gripper(1.0))
+                await _must_finish(
+                    "move to scoop search pose",
+                    leased_arm.move_to_joints([0.0, -0.55, 0.75, 0.0, -1.52], max_joint_speed=1.3),
                 )
                 nom_gx = float(grasp_spec["x_mm"])
                 nom_gy = float(grasp_spec["y_mm"])
@@ -492,33 +542,51 @@ class HackathonRobotTools(RobotTools):
                     )
                     if pre_high_joints[4] > 0.0:
                         pre_high_joints[4] -= math.pi
-                    await leased_arm.move_to_joints(pre_high_joints, max_joint_speed=1.3)
+                    await _must_finish(
+                        "move high above scoop handle",
+                        leased_arm.move_to_joints(pre_high_joints, max_joint_speed=1.3),
+                    )
 
                 pre_vert_joints = await self._resolve_pose_joints(pre_vert_spec)
                 if pre_vert_joints[4] > 0.0:
                     pre_vert_joints[4] -= math.pi
-                await leased_arm.move_to_joints(pre_vert_joints, max_joint_speed=1.0)
+                await _must_finish(
+                    "approach scoop handle",
+                    leased_arm.move_to_joints(pre_vert_joints, max_joint_speed=1.0),
+                )
 
                 straddle_vert_joints = await self._resolve_pose_joints(straddle_vert_spec)
                 if straddle_vert_joints[4] > 0.0:
                     straddle_vert_joints[4] -= math.pi
-                await leased_arm.move_to_joints(straddle_vert_joints, max_joint_speed=0.8)
+                await _must_finish(
+                    "straddle scoop handle",
+                    leased_arm.move_to_joints(straddle_vert_joints, max_joint_speed=0.8),
+                )
 
                 grasp_joints = await self._resolve_pose_joints(final_grasp_spec)
                 # Rotate ONLY wrist_roll (+90°) while straddling with eccentric clearance!
                 straddle_rolled_joints = list(straddle_vert_joints)
                 straddle_rolled_joints[4] = grasp_joints[4]
-                await leased_arm.move_to_joints(straddle_rolled_joints, max_joint_speed=1.2)
+                await _must_finish(
+                    "roll wrist under scoop handle",
+                    leased_arm.move_to_joints(straddle_rolled_joints, max_joint_speed=1.2),
+                )
 
                 # Snug 5mm right-perp & +5.3mm upward flush against handle underside, then clamp!
-                await leased_arm.move_to_joints(grasp_joints, max_joint_speed=0.6)
-                await leased_arm.set_gripper(0.0)
+                await _must_finish(
+                    "snug against scoop handle",
+                    leased_arm.move_to_joints(grasp_joints, max_joint_speed=0.6),
+                )
+                await _must_finish("close gripper on scoop handle", leased_arm.set_gripper(0.0))
                 await asyncio.sleep(0.25)
 
                 under_handle_joints = await self._resolve_pose_joints(under_spec)
                 pre_grasp_joints = await self._resolve_pose_joints(pre_slide_spec)
                 lift_joints = await self._resolve_pose_joints(final_grasp_spec, z_offset_mm=lift_mm)
-                await leased_arm.move_to_joints(lift_joints, max_joint_speed=0.9)
+                await _must_finish(
+                    "lift scoop out of its slot",
+                    leased_arm.move_to_joints(lift_joints, max_joint_speed=0.9),
+                )
 
             # Step 2: Move to pour-ready pose over cup side (auto-shifted if cup base sticker moved!)
             cup_dx, cup_dy = self._estimate_cup_shift_mm()
@@ -606,9 +674,15 @@ class HackathonRobotTools(RobotTools):
                             backoff_joints[4] = flow_onset_wrist_rad + pour_sign * math.radians(
                                 trickle_above_onset_deg
                             )
-                            await leased_arm.move_to_joints(
+                            backoff = await leased_arm.move_to_joints(
                                 backoff_joints, max_joint_speed=1.2
                             )
+                            # A rejected back-off never moved the arm: trickle from the stopped
+                            # angle, as when no flow onset was seen. Cut short by a trip or by
+                            # someone's stop, it must not be followed by another tilt.
+                            if backoff.outcome not in (*_MOTION_OK, ResultOutcome.REJECTED):
+                                stop_reason = f"motion_failed(back-off {backoff.outcome.value}: {backoff.detail})"
+                                break
                         pour_task = asyncio.create_task(
                             leased_arm.move_to_joints(
                                 goal_joints, max_joint_speed=trickle_speed
@@ -616,7 +690,15 @@ class HackathonRobotTools(RobotTools):
                         )
 
                     if pour_task.done():
-                        stop_reason = "max_tilt_reached"
+                        # Not stopped by us: the tilt ran to its end, was refused (the arm never
+                        # moved), or was cut short by a trip / someone else's stop / a fault.
+                        tilt = pour_task.result()
+                        if tilt.outcome in _MOTION_OK:
+                            stop_reason = "max_tilt_reached"
+                        elif tilt.outcome is ResultOutcome.REJECTED:
+                            stop_reason = f"tilt_rejected({tilt.detail})"
+                        else:
+                            stop_reason = f"motion_failed(tilt {tilt.outcome.value}: {tilt.detail})"
                         break
 
                     if elapsed >= max_pour_s:
@@ -638,14 +720,30 @@ class HackathonRobotTools(RobotTools):
             final_ratio = settled_reading.filtered_ratio
 
             # Return pitcher to fixed riser slot, unstick bottom jaw 4.3mm downward, then slide radially out!
-            if not already_holding and grasp_joints and lift_joints and pre_grasp_joints:
-                await leased_arm.move_to_joints(lift_joints, max_joint_speed=1.1)
-                await leased_arm.move_to_joints(grasp_joints, max_joint_speed=0.65)
-                await leased_arm.set_gripper(1.0)
+            # ...but not when a pour motion was cut short by a trip, a fault or someone else's
+            # stop, or the upright recovery failed: after the recovery attempt above, send
+            # nothing more and leave the scoop in the gripper for a person to check.
+            motion_failed = not recovered or stop_reason.startswith("motion_failed")
+            if not motion_failed and not already_holding and grasp_joints and lift_joints and pre_grasp_joints:
+                await _must_finish(
+                    "carry scoop back above its slot",
+                    leased_arm.move_to_joints(lift_joints, max_joint_speed=1.1),
+                )
+                await _must_finish(
+                    "lower scoop into its slot",
+                    leased_arm.move_to_joints(grasp_joints, max_joint_speed=0.65),
+                )
+                await _must_finish("open gripper to release scoop", leased_arm.set_gripper(1.0))
                 await asyncio.sleep(0.2)
                 if under_handle_joints is not None:
-                    await leased_arm.move_to_joints(under_handle_joints, max_joint_speed=0.65)
-                await leased_arm.move_to_joints(pre_grasp_joints, max_joint_speed=0.9)
+                    await _must_finish(
+                        "drop jaw below scoop handle",
+                        leased_arm.move_to_joints(under_handle_joints, max_joint_speed=0.65),
+                    )
+                await _must_finish(
+                    "slide out from scoop handle",
+                    leased_arm.move_to_joints(pre_grasp_joints, max_joint_speed=0.9),
+                )
 
             payload = {
                 "target_fill_ratio": args.target_fill_ratio,
@@ -659,16 +757,27 @@ class HackathonRobotTools(RobotTools):
                 f"target={args.target_fill_ratio*100:.1f}%, settled={((final_ratio or 0.0)*100):.1f}%, "
                 f"upright_recovered={recovered}"
             )
+            if motion_failed:
+                summary += "; aborted after the upright recovery attempt, no further motion sent" + (
+                    "" if already_holding else ", scoop NOT returned to its slot (still in the gripper)"
+                )
             return RobotToolResult(
                 call,
                 summary,
-                is_error=not recovered or stop_reason.startswith("vision_dropout"),
+                is_error=motion_failed or stop_reason.startswith(("vision_dropout", "tilt_rejected")),
+                interrupted=motion_failed,
                 data=payload,
             )
         except Exception as exc:
-            return RobotToolResult(call, f"pour_milk_until error: {exc}", is_error=True, data=str(exc))
+            return _skill_error(call, "pour_milk_until", exc)
 
     async def _run_steep_tea_bag(self, call: RobotToolCall) -> RobotToolResult:
+        try:
+            return await self._steep_tea_bag(call)
+        except Exception as exc:
+            return _skill_error(call, "steep_tea_bag", exc)
+
+    async def _steep_tea_bag(self, call: RobotToolCall) -> RobotToolResult:
         try:
             args = SteepTeaBagArgs.model_validate(call.arguments)
         except ValidationError as error:
@@ -687,16 +796,18 @@ class HackathonRobotTools(RobotTools):
         discard = wps.get("used_bag_discard", {"x_mm": 240.0, "y_mm": -120.0, "z_mm": 115.0})
 
         # Eye-in-Hand wrist-camera search across the bag-box zone:
-        # 'coffee' -> neon-green sticker; 'tea' -> neon-magenta sticker (handles ±35mm shifts & full box swaps!)
+        # 'coffee' -> orange sticker; 'tea' -> neon-magenta sticker (handles ±35mm shifts & full box swaps!)
         hover_mm = float(tea.get("hover_mm", 80.0))
         lat_clear_mm = float(tea.get("lateral_clear_mm", 3.8))
         nom_tx, nom_ty, tz = float(tea["x_mm"]), float(tea["y_mm"]), float(tea["z_mm"])
-        sticker_color: StickerColor = "green" if args.beverage == "coffee" else "magenta"
+        sticker_color: StickerColor = "orange" if args.beverage == "coffee" else "magenta"
 
         leased_arm = self.lease.arm(self.arm)
-        await leased_arm.set_gripper(1.0)
-        await leased_arm.move_to_joints(
-            [0.0, -0.55, 0.75, 0.0, -1.52], max_joint_speed=1.3
+        bag = f"{args.beverage} bag"
+        await _must_finish("open gripper before bag pick", leased_arm.set_gripper(1.0))
+        await _must_finish(
+            "move to bag search pose",
+            leased_arm.move_to_joints([0.0, -0.55, 0.75, 0.0, -1.52], max_joint_speed=1.3),
         )
 
         tx, ty, bag_servo_ok = await self._visual_servo_vertical_wrist(
@@ -725,36 +836,44 @@ class HackathonRobotTools(RobotTools):
             )
             if tea_pre_high_j[4] > 0.0:
                 tea_pre_high_j[4] -= math.pi
-            await leased_arm.move_to_joints(tea_pre_high_j, max_joint_speed=1.3)
+            await _must_finish(
+                f"move high above {bag}", leased_arm.move_to_joints(tea_pre_high_j, max_joint_speed=1.3)
+            )
 
         tea_pre_j = await self._resolve_pose_joints(
             {"x_mm": pre_tx, "y_mm": pre_ty, "z_mm": tz, "approach": "forward", "jaw_yaw_deg": yaw}
         )
         if tea_pre_j[4] > 0.0:
             tea_pre_j[4] -= math.pi
-        await leased_arm.move_to_joints(tea_pre_j, max_joint_speed=1.0)
+        await _must_finish(f"approach {bag}", leased_arm.move_to_joints(tea_pre_j, max_joint_speed=1.0))
 
         tea_beside_j = await self._resolve_pose_joints(
             {"x_mm": slide_tx, "y_mm": slide_ty, "z_mm": tz, "approach": "forward", "jaw_yaw_deg": yaw}
         )
         if tea_beside_j[4] > 0.0:
             tea_beside_j[4] -= math.pi
-        await leased_arm.move_to_joints(tea_beside_j, max_joint_speed=0.75)
+        await _must_finish(
+            f"slide beside {bag}", leased_arm.move_to_joints(tea_beside_j, max_joint_speed=0.75)
+        )
 
         tea_grasp_j = await self._resolve_pose_joints(
             {"x_mm": tx, "y_mm": ty, "z_mm": tz, "approach": "forward", "jaw_yaw_deg": yaw}
         )
         if tea_grasp_j[4] > 0.0:
             tea_grasp_j[4] -= math.pi
-        await leased_arm.move_to_joints(tea_grasp_j, max_joint_speed=0.55)
-        await leased_arm.set_gripper(0.0)
+        await _must_finish(
+            f"move onto {bag} tab", leased_arm.move_to_joints(tea_grasp_j, max_joint_speed=0.55)
+        )
+        await _must_finish(f"close gripper on {bag}", leased_arm.set_gripper(0.0))
         await asyncio.sleep(0.25)
 
         tea_hover_j = await self._resolve_pose_joints(
             {"x_mm": tx, "y_mm": ty, "z_mm": tz + hover_mm, "approach": "forward", "jaw_yaw_deg": yaw}
         )
         tea_hover_j[4] = tea_grasp_j[4]
-        await leased_arm.move_to_joints(tea_hover_j, max_joint_speed=1.0)
+        await _must_finish(
+            f"lift {bag} out of its slot", leased_arm.move_to_joints(tea_hover_j, max_joint_speed=1.0)
+        )
 
         cup_dx, cup_dy = self._estimate_cup_shift_mm()
         cup_x = float(cup["x_mm"]) + cup_dx
@@ -764,25 +883,35 @@ class HackathonRobotTools(RobotTools):
             {"x_mm": cup_x, "y_mm": cup_y, "z_mm": float(cup["z_mm"]) + 65.0, "approach": "forward", "jaw_yaw_deg": 0.0}
         )
         cup_high_j[4] = tea_grasp_j[4]
-        await leased_arm.move_to_joints(cup_high_j, max_joint_speed=1.1)
+        await _must_finish(
+            f"carry {bag} above the cup", leased_arm.move_to_joints(cup_high_j, max_joint_speed=1.1)
+        )
 
         # Finger bottom stays safely above the 75mm cup rim while lower 45-55mm of bag submerges into Z=41mm water!
         cup_low_j = await self._resolve_pose_joints(
             {"x_mm": cup_x, "y_mm": cup_y, "z_mm": float(cup["z_mm"]), "approach": "forward", "jaw_yaw_deg": 0.0}
         )
         cup_low_j[4] = tea_grasp_j[4]
-        for _ in range(args.dips):
-            await leased_arm.move_to_joints(cup_low_j, max_joint_speed=0.7)
+        for dip in range(1, args.dips + 1):
+            await _must_finish(
+                f"dip {dip}/{args.dips}: lower {bag} into the cup",
+                leased_arm.move_to_joints(cup_low_j, max_joint_speed=0.7),
+            )
             await asyncio.sleep(0.50)
-            await leased_arm.move_to_joints(cup_high_j, max_joint_speed=0.8)
+            await _must_finish(
+                f"dip {dip}/{args.dips}: raise {bag} out of the cup",
+                leased_arm.move_to_joints(cup_high_j, max_joint_speed=0.8),
+            )
 
         # Drop wet bag into open discard dish instead of risking a jam re-entering a 12mm slot!
         discard_j = await self._resolve_pose_joints(
             {"x_mm": discard["x_mm"], "y_mm": discard["y_mm"], "z_mm": discard["z_mm"], "approach": "forward", "jaw_yaw_deg": 0.0}
         )
         discard_j[4] = tea_grasp_j[4]
-        await leased_arm.move_to_joints(discard_j, max_joint_speed=1.1)
-        await leased_arm.set_gripper(1.0)
+        await _must_finish(
+            f"carry {bag} to the discard dish", leased_arm.move_to_joints(discard_j, max_joint_speed=1.1)
+        )
+        await _must_finish(f"open gripper to drop {bag}", leased_arm.set_gripper(1.0))
         await asyncio.sleep(0.2)
         res_end = await leased_arm.move_to_joints(
             [0.0, -0.55, 0.75, 0.0, 0.048], max_joint_speed=1.3
@@ -860,7 +989,7 @@ class HackathonRobotTools(RobotTools):
         return RobotToolResult(
             call,
             f"{action_name} phase={seq.phase}",
-            is_error=False,
+            is_error=seq.phase.state != "completed",
             data=seq.model_dump(mode="json"),
         )
 
