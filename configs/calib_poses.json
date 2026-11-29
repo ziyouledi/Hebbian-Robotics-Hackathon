@@ -1,0 +1,16 @@
+{
+  "_doc": "Overview-camera calibration for scripts/auto_calib.py. Tool XY -> fixed-jaw PINK sticker px (visible from the near-top-down phone at yaw 2, gripper closed). Poses: z 105 (handle-grasp height), away from the cups/rack, >=25 mm from the black-cup handle on the MacBook box.",
+  "z_mm": 105.0,
+  "jaw_yaw_deg": 2.0,
+  "gripper": 0.0,
+  "speed_deg_s": 12,
+  "transit_z_mm": 150.0,
+  "fit_xy_mm": [[272, -45], [290, -45], [300, -62], [290, -95], [275, -95], [268, -70]],
+  "holdout_xy_mm": [[283, -70]],
+  "kz_heights_mm": [125.0, 145.0],
+  "max_preview_err_mm": 2.0,
+  "max_holdout_residual_mm": 3.0,
+  "marker": {"hsv_lo": [155, 60, 150], "hsv_hi": [179, 175, 255], "min_area": 120, "max_area": 1500, "exclude_largest": true, "exclude_dilate_px": 5},
+  "check_max_shift_px": 5.0,
+  "blob_roi": [400, 1100, 0, 560]
+}

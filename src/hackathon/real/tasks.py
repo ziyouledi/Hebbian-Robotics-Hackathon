@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from hackathon.real.rig import ROOT
+from hackathon.real.rig import ROOT, Abort
 from hackathon.real.skills import SKILLS, Ctx, SkillAbort, SkillResult, load_object, locate
 
 
@@ -108,6 +108,11 @@ def run_task(task: dict, ctx: Ctx, *, start: str | None = None, until: str | Non
         ctx.log(f"ABORT in {e.skill}: {e.reason}; arm: {e.arm_state}")
         if e.instruction:
             ctx.log(f">>> HUMAN: {e.instruction}")
+    except Abort as e:   # backend/safety-box/overview failure outside a skill's own handling
+        held = f"HOLDING {ctx.holding.obj}" if ctx.holding else "not holding"
+        report.update(result="ABORT", abort={"skill": ctx.skill, "reason": str(e), "instruction": None,
+                                              "arm_state": f"stopped where it was ({held})"})
+        ctx.log(f"ABORT in {ctx.skill}: {e}; arm stopped where it was ({held})")
     finally:
         report["commands"] = ctx.commands
         ctx.save_state()

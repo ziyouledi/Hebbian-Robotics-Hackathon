@@ -39,3 +39,8 @@ motions/truth/**/*.jpg
 motions/truth/**/*.png
 motions/truth/_selftest_*/
 .livekit.env
+
+# Teach-pose captures (keep JSON, drop images / self-tests)
+motions/teach/_selftest*/
+motions/teach/**/*.jpg
+motions/teach/**/*.png

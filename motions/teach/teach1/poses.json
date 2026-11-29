@@ -1,0 +1,407 @@
+{
+ "set": "teach1",
+ "poses": [
+  {
+   "set": "teach1",
+   "pose": "cup_grasp",
+   "time": "2026-11-29 15:36:32",
+   "note": "",
+   "joint_names": [
+    "shoulder_pan",
+    "shoulder_lift",
+    "elbow_flex",
+    "wrist_flex",
+    "wrist_roll"
+   ],
+   "joints_deg": [
+    21.8,
+    -16.0,
+    59.5,
+    -32.2,
+    -1.5
+   ],
+   "tool": {
+    "position_mm": [
+     310.4,
+     -107.6,
+     109.8
+    ],
+    "orientation": {
+     "approach": [
+      0.9107,
+      -0.3635,
+      -0.1961
+     ],
+     "degrees_from_down": 78.7,
+     "jaw_yaw_degrees": 111.90427495427751,
+     "jaw_yaw_reference": "world_x"
+    },
+    "quaternion": [
+     0.1741,
+     0.7535,
+     -0.0964,
+     0.6266
+    ]
+   },
+   "gripper_opening": 0.0071,
+   "mode": "disabled",
+   "overview_px": {
+    "green": {
+     "u": 665.3524137931034,
+     "v": 182.71172413793104,
+     "area": 1450,
+     "bbox": [
+      642,
+      154,
+      48,
+      72
+     ],
+     "axis_deg": 67.32,
+     "elongation": 2.2
+    },
+    "pink_plate": {
+     "u": 605.378496460825,
+     "v": 432.7109104222602,
+     "area": 40970,
+     "bbox": [
+      490,
+      312,
+      243,
+      235
+     ],
+     "axis_deg": 50.83,
+     "elongation": 1.05
+    },
+    "pink_sticker": null,
+    "orange": {
+     "u": 1005.3497133497134,
+     "v": 90.39230139230139,
+     "area": 1221,
+     "bbox": [
+      975,
+      50,
+      63,
+      78
+     ],
+     "axis_deg": 43.81,
+     "elongation": 2.51
+    }
+   },
+   "gemini": {
+    "model": "gemini-3.8-flash",
+    "seconds": 4.2,
+    "points": {
+     "black_cup": [
+      618.24,
+      136.08,
+      0.95
+     ],
+     "green_strip": [
+      661.76,
+      182.16,
+      0.9
+     ],
+     "cup_opening": [
+      597.76,
+      406.08,
+      0.95
+     ],
+     "pink_plate": [
+      610.56,
+      434.88,
+      0.95
+     ],
+     "coffee_bag": [
+      454.4,
+      583.9200000000001,
+      0.9
+     ],
+     "macbook_box": [
+      734.7199999999999,
+      92.16,
+      0.95
+     ],
+     "gripper_tip": [
+      706.5600000000001,
+      209.51999999999998,
+      0.85
+     ]
+    },
+    "error": null
+   },
+   "files": {
+    "state": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/cup_grasp/state.json",
+    "wrist": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/cup_grasp/wrist.jpg",
+    "overview_raw": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/cup_grasp/overview_raw.jpg",
+    "overview": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/cup_grasp/overview.jpg"
+   }
+  },
+  {
+   "set": "teach1",
+   "pose": "cup_on_plate",
+   "time": "2026-11-29 15:37:25",
+   "note": "",
+   "joint_names": [
+    "shoulder_pan",
+    "shoulder_lift",
+    "elbow_flex",
+    "wrist_flex",
+    "wrist_roll"
+   ],
+   "joints_deg": [
+    4.2,
+    -89.7,
+    72.9,
+    13.3,
+    -1.3
+   ],
+   "tool": {
+    "position_mm": [
+     251.4,
+     -14.8,
+     198.8
+    ],
+    "orientation": {
+     "approach": [
+      0.9954,
+      -0.0728,
+      0.0618
+     ],
+     "degrees_from_down": 93.5,
+     "jaw_yaw_degrees": 86.16966179464053,
+     "jaw_yaw_reference": "world_y"
+    },
+    "quaternion": [
+     0.0494,
+     0.6831,
+     -0.0006,
+     0.7286
+    ]
+   },
+   "gripper_opening": 0.0064,
+   "mode": "disabled",
+   "overview_px": {
+    "green": {
+     "u": 679.25991902834,
+     "v": 297.1485829959514,
+     "area": 2470,
+     "bbox": [
+      644,
+      260,
+      82,
+      88
+     ],
+     "axis_deg": 50.04,
+     "elongation": 2.29
+    },
+    "pink_plate": {
+     "u": 610.9603318284942,
+     "v": 430.0347182436923,
+     "area": 43637,
+     "bbox": [
+      490,
+      312,
+      243,
+      235
+     ],
+     "axis_deg": -14.73,
+     "elongation": 1.07
+    },
+    "pink_sticker": null,
+    "orange": {
+     "u": 1173.5934011164275,
+     "v": 629.1758040935673,
+     "area": 30096,
+     "bbox": [
+      1036,
+      439,
+      244,
+      281
+     ],
+     "axis_deg": 71.87,
+     "elongation": 1.15
+    }
+   },
+   "gemini": {
+    "model": "gemini-3.8-flash",
+    "seconds": 4.05,
+    "points": {
+     "black_cup": [
+      597.76,
+      246.96,
+      0.95
+     ],
+     "green_strip": [
+      674.5600000000001,
+      298.8,
+      0.95
+     ],
+     "cup_opening": [
+      597.76,
+      400.32000000000005,
+      0.9
+     ],
+     "pink_plate": [
+      606.72,
+      428.4,
+      0.95
+     ],
+     "macbook_box": [
+      693.76,
+      109.44,
+      0.9
+     ],
+     "gripper_tip": [
+      702.72,
+      313.2,
+      0.85
+     ]
+    },
+    "error": null
+   },
+   "files": {
+    "state": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/cup_on_plate/state.json",
+    "wrist": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/cup_on_plate/wrist.jpg",
+    "overview_raw": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/cup_on_plate/overview_raw.jpg",
+    "overview": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/cup_on_plate/overview.jpg"
+   }
+  },
+  {
+   "set": "teach1",
+   "pose": "bag_grasp",
+   "time": "2026-11-29 15:38:14",
+   "note": "",
+   "joint_names": [
+    "shoulder_pan",
+    "shoulder_lift",
+    "elbow_flex",
+    "wrist_flex",
+    "wrist_roll"
+   ],
+   "joints_deg": [
+    -26.4,
+    21.1,
+    -10.5,
+    50.8,
+    -73.5
+   ],
+   "tool": {
+    "position_mm": [
+     317.5,
+     139.2,
+     44.7
+    ],
+    "orientation": {
+     "approach": [
+      0.4286,
+      0.2128,
+      -0.8781
+     ],
+     "degrees_from_down": 28.6,
+     "jaw_yaw_degrees": 133.15022714893993,
+     "jaw_yaw_reference": "world_x"
+    },
+    "quaternion": [
+     0.409,
+     0.8785,
+     0.1929,
+     0.1541
+    ]
+   },
+   "gripper_opening": 0.0876,
+   "mode": "disabled",
+   "overview_px": {
+    "green": {
+     "u": 687.4830858085809,
+     "v": 168.615099009901,
+     "area": 2424,
+     "bbox": [
+      656,
+      132,
+      64,
+      76
+     ],
+     "axis_deg": 56.54,
+     "elongation": 2.35
+    },
+    "pink_plate": {
+     "u": 607.1989892608971,
+     "v": 409.0975707804514,
+     "area": 34826,
+     "bbox": [
+      485,
+      314,
+      244,
+      182
+     ],
+     "axis_deg": -3.31,
+     "elongation": 1.39
+    },
+    "pink_sticker": {
+     "u": 977.664596273292,
+     "v": 381.2111801242236,
+     "area": 161,
+     "bbox": [
+      968,
+      374,
+      20,
+      16
+     ],
+     "axis_deg": 37.14,
+     "elongation": 2.41
+    },
+    "orange": {
+     "u": 911.2597185507697,
+     "v": 650.3122764733323,
+     "area": 25724,
+     "bbox": [
+      806,
+      539,
+      238,
+      181
+     ],
+     "axis_deg": 24.26,
+     "elongation": 1.47
+    }
+   },
+   "gemini": {
+    "model": "gemini-3.8-flash",
+    "seconds": 11.26,
+    "points": {
+     "black_cup": [
+      641.28,
+      115.2,
+      0.95
+     ],
+     "green_strip": [
+      686.08,
+      167.04000000000002,
+      0.95
+     ],
+     "cup_opening": [
+      595.2,
+      400.32000000000005,
+      0.95
+     ],
+     "pink_plate": [
+      606.72,
+      403.92,
+      0.95
+     ],
+     "macbook_box": [
+      716.8000000000001,
+      131.76,
+      0.9
+     ]
+    },
+    "error": null
+   },
+   "files": {
+    "state": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/bag_grasp/state.json",
+    "wrist": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/bag_grasp/wrist.jpg",
+    "overview_raw": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/bag_grasp/overview_raw.jpg",
+    "overview": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/bag_grasp/overview.jpg"
+   }
+  }
+ ]
+}

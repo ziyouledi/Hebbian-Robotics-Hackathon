@@ -138,9 +138,12 @@ def load_env(*files):
 def px_to_xy(uv, z_mm, C):
     """Overview px -> tool XY with the rolled homography + the parallax model at height z_mm."""
     rig = json.loads((ROOT / "configs/rig.json").read_text())
-    Hm = np.array(json.loads((ROOT / rig["homography"]).read_text())["H_tool_to_px"], np.float64)
-    kz = rig["parallax_kz_px_per_mm"]
-    zm = C["locate"]["marker_plane_z_mm"]
+    hpath, kz, zm = rig["homography"], rig["parallax_kz_px_per_mm"], C["locate"]["marker_plane_z_mm"]
+    ptr = ROOT / "motions/ovcal/current.json"   # scripts/auto_calib.py --run
+    if ptr.exists():
+        cur = json.loads(ptr.read_text())
+        hpath, kz, zm = cur["homography"], cur["parallax_kz_px_per_mm"], cur["z_plane_mm"]
+    Hm = np.array(json.loads((ROOT / hpath).read_text())["H_tool_to_px"], np.float64)
     q = np.array([[[uv[0] + kz[0] * (zm - z_mm), uv[1] + kz[1] * (zm - z_mm)]]], np.float64)
     return cv2.perspectiveTransform(q, np.linalg.inv(Hm))[0, 0].tolist()
 

@@ -3,10 +3,11 @@
   "description": "Grasp the black cup by its green-strip handle and place it on the MacBook box (live: /tmp/rua-agent/iter/9, PLACED).",
   "params": {
     "expect_xy": [350, 40],
+    "handle_abort_deg": 35,
     "dest_xy": "$dest:macbook_box_top"
   },
   "steps": [
-    {"id": "preflight", "skill": "preflight", "args": {"obj": "cup_handle", "expect_xy": "$param:expect_xy", "max_handle_angle_deg": 10}},
+    {"id": "preflight", "skill": "preflight", "args": {"obj": "cup_handle", "expect_xy": "$param:expect_xy", "max_handle_angle_deg": 10, "abort_handle_angle_deg": "$param:handle_abort_deg"}},
     {"id": "grasp", "skill": "grasp", "args": {"obj": "cup_handle", "expect_xy": "$param:expect_xy"}},
     {"id": "place", "skill": "place", "args": {"xy": "$param:dest_xy", "stepped": true}},
     {"id": "retreat", "skill": "retreat"}

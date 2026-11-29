@@ -520,6 +520,12 @@ def load_configs(obj_path, rig_path):
     """Object JSON + rig JSON -> module constants (CLI flags still override)."""
     g = globals()
     rig = json.loads((ROOT / rig_path).read_text())
+    ptr = ROOT / "motions/ovcal/current.json"   # written by scripts/auto_calib.py --run (overrides the rig values)
+    if ptr.exists():
+        cur = json.loads(ptr.read_text())
+        rig.update(homography=cur["homography"], homography_z_ref=cur["z_plane_mm"],
+                   parallax_kz_px_per_mm=cur["parallax_kz_px_per_mm"], overview_roi=cur["blob_roi"])
+        g.update(ZCOMP=tuple(cur["parallax_kz_px_per_mm"]))
     g.update(ROOM=rig["room"], WHO=rig["overview_participant"], HOMOG=ROOT / rig["homography"],
              Z_REF=rig["homography_z_ref"], ROI=tuple(rig["overview_roi"]), PAN_AXIS=tuple(rig["pan_axis_mm"]),
              LIMITS={k: tuple(v) for k, v in rig["limits_mm"].items()}, EFFORT_MAX=rig["effort_warn"])
@@ -568,8 +574,15 @@ def main() -> None:
     ap.add_argument("--pour-yaws", default="137,182")
     ap.add_argument("--pour-speed", type=float, default=10.0)
     ap.add_argument("--pour-hold", type=float, default=2.0)
+    ap.add_argument("--skip-cam-check", action="store_true", help="do not run scripts/auto_calib.py --check first")
     a = ap.parse_args()
     globals().update(Z_PRE=a.zpre)
+    if not a.skip_cam_check:
+        rc = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/auto_calib.py"), "--check"], capture_output=True, text=True)
+        print((rc.stdout or "").strip().splitlines()[-1:] or rc.stderr[-300:], flush=True)
+        if rc.returncode != 0:
+            sys.exit("REFUSING: overview camera moved since the last calibration (or no calibration). "
+                     "Run: scripts/auto_calib.py --run (or --auto), then retry.")
     OUT = Path(f"/tmp/rua-agent/iter/{a.run}")
     OUT.mkdir(parents=True, exist_ok=True)
     LOGF = open(OUT / "log.txt", "a")

@@ -115,6 +115,54 @@ instruction (for example "rotate the cup so the handle points at the arm"). Run 
   `fallback_xy_mm`.
 - **New grasp style**: add `_grasp_<type>` in `skills.py` and a branch in `grasp()`.
 
+## Teaching poses
+
+Hand-guide the arm to a target, then record it by name. These records are ground truth for calibration and give
+exact waypoints for replay. The library is `teach.py` and the CLI is `scripts/teach_poses.py`. Capturing never
+moves the arm.
+
+```bash
+R="uv run -q --with livekit --with livekit-api python -I scripts/teach_poses.py"
+$R SET                     # interactive: Enter = next suggested (cup_grasp, cup_on_plate, bag_grasp, ...)
+                           #   l list, d derive, h enable (hold), r disable (limp), q quit
+$R SET --release           # ask, then `disable` so you can move the arm by hand (support it!)
+$R SET --capture cup_grasp # one-shot capture
+$R SET --list              # table of the poses in the set
+$R SET --derive            # derived.json: tool minus object offsets (radial fwd/left + z)
+$R SET --goto cup_grasp --dry-run   # print the safe replay; without --dry-run it asks, then moves
+```
+
+Each pose is written to `motions/teach/SET/<pose>/`: `record.json`, `state.json` (compact and raw), `wrist.jpg`,
+`overview_raw.jpg` and `overview.jpg` (annotated). The pose is also added to `motions/teach/SET/poses.json`;
+re-capturing a name replaces it. A record holds:
+
+- the joints (deg), the tool `position_mm`, orientation and quaternion, and the gripper opening;
+- HSV detections in raw overview px: the green strip (centroid and `axis_deg`), the pink plate (the largest pink
+  blob), the pink jaw sticker and the orange marker;
+- the Gemini `locate_scene` points (`$GEMINI_LOCATE_MODEL`, default gemini-3.8-flash). Use `--no-gemini` to skip
+  them.
+
+No homography is needed. If `motions/ovcal/current.json` (`H_tool_to_px`) exists, the px are also mapped to mm.
+`--derive` measures `cup_grasp` and `cup_standoff` against the green strip, `cup_on_plate` and `pour_*` against the
+pink plate, and `bag_grasp` against Gemini `coffee_bag`. With no homography it stores only px.
+
+The `--goto` replay runs these steps at 15 deg/s or less:
+
+1. preview-pose at the raised point and at the final point;
+2. lift to z 150 at the current XY;
+3. only with `--open-first` (grasp poses): open the gripper to 0.6 if the record is closed. By default the gripper
+   is untouched until the end, so `cup_on_plate` keeps holding the cup;
+4. travel at z 150 with the recorded approach vector and jaw yaw;
+5. `move-joints` to the recorded joints;
+6. set the recorded gripper opening.
+
+A preview with more than 2 mm position error aborts the replay. So does a move that fails, is limited or stops
+short; such a move also sends `stop`. Always run `--dry-run` first, which executes only the previews. Check the
+annotated `overview.jpg`: the cup or gripper can hide the strip or the plate.
+
+The jog page (`scripts/jog_page.py`) has a "Teach: save pose as" box, which takes a set and a name. It runs the same
+capture (`teach_poses.py SET --capture NAME`).
+
 ## Recalibrating the overview after a bump
 
 `BumpDetector` aborts with "overview camera moved?" when the marker error jumps. Re-fit the homography.

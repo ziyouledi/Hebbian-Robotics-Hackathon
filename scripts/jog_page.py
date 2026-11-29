@@ -1,4 +1,4 @@
-"""Manual JOG control page for the real SO-101 (gripper-frame jogs, wrist yaw, gripper, STOP, ground-truth capture).
+"""Manual JOG control page for the real SO-101 (gripper-frame jogs, wrist yaw, gripper, STOP, ground-truth capture, teach-pose save).
 
 Start (from the repo root):
   uv run -q --with livekit --with livekit-api --with opencv-python-headless --with numpy \
@@ -295,7 +295,41 @@ def act_capture(p: dict) -> dict:
     return res
 
 
-ACTIONS = {"jog": act_jog, "yaw": act_yaw, "gripper": act_gripper, "capture": act_capture}
+def act_teach(p: dict) -> dict:
+    """Teach: save the current pose as NAME into set SET (scripts/teach_poses.py --capture, read-only)."""
+    pat = r"[A-Za-z0-9_\-]{1,40}"
+    name, tset = str(p.get("name", "")).strip(), str(p.get("set", "")).strip()
+    if not (re.fullmatch(pat, name) and re.fullmatch(pat, tset)):
+        raise ValueError("set and pose name must be 1-40 chars of A-Z a-z 0-9 _ -")
+    env = dict(os.environ)
+    env.update(read_lk_env())
+    cmd = ["uv", "run", "-q", "--with", "livekit", "--with", "livekit-api", "python", "-I", "scripts/teach_poses.py",
+           tset, "--capture", name] + (["--no-gemini"] if p.get("no_gemini") else [])
+    log("TEACH", "$ " + shlex.join(cmd))
+    try:
+        pr = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        log("TEACH", "timeout after 120 s")
+        return {"error": "teach capture timeout"}
+    for ln in pr.stdout.splitlines():
+        if ln.startswith("$ hebbian-rua"):
+            log("CMD", ln[2:], result="(run by teach_poses.py)")
+    out = ROOT / "motions/teach" / tset / name
+    res = {"exit": pr.returncode, "dir": str(out)}
+    rj = out / "record.json"
+    if pr.returncode == 0 and rj.exists():
+        rec = json.loads(rj.read_text())
+        res["record"] = {k: rec.get(k) for k in ("pose", "time", "tool", "joints_deg", "gripper_opening", "overview_px")}
+        res["gemini_points"] = (rec.get("gemini") or {}).get("points")
+        res["files"] = sorted(str(f) for f in out.iterdir())
+    else:
+        tail = [ln for ln in pr.stderr.strip().splitlines() if ln.strip() and "libwebrtc" not in ln][-1:] or ["?"]
+        res["error"] = re.sub(r"wss?://\S+", "<url>", tail[0])[:300]
+    log("TEACH", f"exit {pr.returncode} -> {out}")
+    return res
+
+
+ACTIONS = {"jog": act_jog, "yaw": act_yaw, "gripper": act_gripper, "capture": act_capture, "teach": act_teach}
 
 
 def run_action(name: str, p: dict) -> tuple[int, dict]:
@@ -428,6 +462,9 @@ button:disabled{opacity:.4}button.sel{background:#1d4f8b}#stop{background:#d00;c
  <b>Gripper</b><br><span id="grips"></span><input id="gnum" type="number" min="0" max="1" step="0.05" value="0.5" style="width:60px"><button class="mv" onclick="grip(parseFloat(gnum.value))">set</button>
 </div>
 <div class="box"><b>Capture ground truth</b><br>name <input id="tname" value="truth1"> <button class="mv" onclick="capture()">Capture</button>
+ <br><b>Teach: save pose as</b> set <input id="tset" value="teach1" size="8"> name <input id="tpose" list="tposes" value="cup_grasp" size="12">
+ <datalist id="tposes"><option>cup_grasp<option>cup_on_plate<option>bag_grasp<option>cup_standoff<option>pour_0<option>pour_90<option>place_box<option>bag_drop</datalist>
+ <label><input type="checkbox" id="tnogem">no Gemini</label> <button class="mv" onclick="teachSave()">Save pose</button>
  <div><b>Last result</b></div><div id="res" style="width:520px"></div></div>
 </div>
 <div class="box"><b>Command log</b> (every hebbian-rua command line; state reads for jogs shown dim)<div id="log"></div></div>
@@ -448,6 +485,7 @@ async function grip(x){if(isNaN(x)||x<0||x>1){alert('opening 0..1');return}
  const j=await post('gripper',{opening:x,confirm:confirm_});
  if(j&&j.needs_confirm&&confirm(`CLOSE gripper ${j.current.toFixed(2)} -> ${x}? (confirm)`))post('gripper',{opening:x,confirm:true})}
 function capture(){post('capture',{name:$('tname').value})}
+function teachSave(){post('teach',{set:$('tset').value,name:$('tpose').value,no_gemini:$('tnogem').checked})}
 async function doStop(){$('stop').blur();try{const r=await fetch('/api/stop',{method:'POST'});$('res').textContent='STOP: '+JSON.stringify(await r.json())}catch(e){$('res').textContent='STOP request failed: '+e}}
 const keys={w:['fwd',1],s:['fwd',-1],a:['left',1],d:['left',-1],r:['up',1],f:['up',-1]};
 document.addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();if(!e.repeat)doStop();return}

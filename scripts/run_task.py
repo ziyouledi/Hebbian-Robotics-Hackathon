@@ -26,6 +26,21 @@ from hackathon.real.skills import Ctx, default_point_fn  # noqa: E402
 from hackathon.real.tasks import load_task, parse_set, run_task  # noqa: E402
 
 
+def load_env(*files: str) -> None:
+    """KEY=VALUE files -> os.environ (setdefault; values never printed). As grasp_bag.py."""
+    import os
+
+    for f in files:
+        fp = ROOT / f
+        if not fp.exists():
+            continue
+        for line in fp.read_text().splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
 def build_offline(task: dict, rig: Rig, out: Path, params: dict) -> Ctx:
     from hackathon.real.fakes import FakeArm, FakeScene, fake_point_fn
     from hackathon.real.overview import OverviewGeometry
@@ -60,6 +75,7 @@ def main() -> int:
     if a.offline:
         ctx = build_offline(task, rig, out, params)
     else:
+        load_env(".env", ".livekit.env")
         if not a.no_overview:
             try:
                 from hackathon.real.overview import LiveKitOverview

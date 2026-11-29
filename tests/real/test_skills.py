@@ -134,13 +134,35 @@ def test_set_overrides_param_and_locate_ref(rig_live, tmp_path):
 # ---------------------------------------------------------------- preflight / aborts
 def test_preflight_handle_not_radial_aborts_with_instruction(rig_live, tmp_path):
     arm = FakeArm(start=(308.7, 28.2, 115.3))
-    ctx = _ctx(rig_live, tmp_path, arm, STRIP9, handle_deg=35.0)
+    ctx = _ctx(rig_live, tmp_path, arm, STRIP9, handle_deg=60.0)
     with pytest.raises(SkillAbort) as e:
         preflight(ctx, "cup_handle", expect_xy=[350, 40])
     assert "rotate the cup so the handle points at the arm" in e.value.instruction
     assert not [c for c in ctx.commands if c["kind"] in ("move-pose", "gripper")]
     ok = _ctx(rig_live, tmp_path / "ok", FakeArm(start=(308.7, 28.2, 115.3)), STRIP9, handle_deg=5.0)
     assert abs(preflight(ok, "cup_handle").data["handle_angle_deg"]) < 10
+    warn = _ctx(rig_live, tmp_path / "w", FakeArm(start=(308.7, 28.2, 115.3)), STRIP9, handle_deg=20.0)
+    assert 10 < abs(preflight(warn, "cup_handle").data["handle_angle_deg"]) < 35      # warns, does not abort
+    strict = _ctx(rig_live, tmp_path / "s", FakeArm(start=(308.7, 28.2, 115.3)), STRIP9, handle_deg=20.0)
+    with pytest.raises(SkillAbort):
+        preflight(strict, "cup_handle", abort_handle_angle_deg=10)
+
+
+@pytest.mark.parametrize("run,lo,hi", [("7", 15, 28), ("9", 8, 18)])
+def test_handle_angle_on_real_frames(rig_live, run, lo, hi):
+    """Good live grasps: the overview angle estimate reads 13-21 deg (approximate; hence warn at 10, abort at 35)."""
+    import cv2
+
+    f = Path(f"/tmp/rua-agent/iter/{run}/ov_00_scene.jpg")
+    if not f.exists():
+        pytest.skip("live frame absent")
+    from hackathon.real.skills import dark_blob_near, handle_angle_deg
+
+    sp = json.loads((f.parent / "result.json").read_text())["strip_px"][:2]
+    geo = OverviewGeometry.from_rig(rig_live)
+    b = dark_blob_near(cv2.imread(str(f)), sp, rig_live.overview_roi)
+    assert b is not None
+    assert lo < abs(handle_angle_deg(rig_live, geo.xy(sp, z=86), geo.xy(b, z=86))) < hi
 
 
 def test_preflight_bag_requires_ready_pose(rig_live, tmp_path):

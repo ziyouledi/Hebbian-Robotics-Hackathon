@@ -231,6 +231,12 @@ class Ctx:
 
     def preview(self, pos, approach, yaw, what: str = "") -> float | None:
         """Read-only IK preview. Abort (before any motion) if the pose is not reachable within 3 mm."""
+        if len(approach) < 3 or approach[2] == 0:   # radial side_handle moves go through the rig safety box
+            try:
+                self.rig.limits.check(pos)
+            except Abort as e:
+                raise SkillAbort(self.skill, f"{what} pose {fmt(pos)}: {e}", arm_state="unchanged",
+                                 instruction="the target is outside the rig safety box; check the --set values")
         r = self.arm.preview_pose(pos, approach, yaw)
         if r is None:
             self.log(f"  preview {what} {fmt(pos)}: backend has no preview (skipped)")
@@ -413,10 +419,16 @@ def _locate_gemini_point(ctx: Ctx, obj: str, raw: dict) -> dict:
 
 
 # ---------------------------------------------------------------- preflight
-def preflight(ctx: Ctx, obj: str, max_handle_angle_deg: float = 10.0, on_unknown: str = "warn",
-              expect_xy: Sequence[float] | None = None, ready_tol_mm: float = 25.0) -> SkillResult:
-    """Scene check before any motion: arm healthy + holding; side_handle: handle within N deg of radial;
-    top_pinch: arm at the object's ready pose (no blind branch flips)."""
+def preflight(ctx: Ctx, obj: str, max_handle_angle_deg: float = 10.0, abort_handle_angle_deg: float | None = 35.0,
+              on_unknown: str = "warn", expect_xy: Sequence[float] | None = None,
+              ready_tol_mm: float = 25.0) -> SkillResult:
+    """Scene check before any motion: arm healthy + holding; side_handle: handle orientation vs radial
+    (> max_handle_angle_deg: WARNING; > abort_handle_angle_deg: abort with the human instruction; set
+    abort_handle_angle_deg = max_handle_angle_deg for a strict check); top_pinch: arm at the ready pose.
+
+    The angle comes from the overview: dark cup-body blob centroid -> green strip, both projected at one height.
+    The oblique camera makes this approximate: the two good live grasps read 13 deg (iter/9) and 21 deg (iter/7),
+    so a strict 10 deg abort would have refused them."""
     i0 = _begin(ctx, f"preflight({obj})")
     r = ctx.arm.check_health("preflight")
     st = ctx.arm.state()
@@ -436,9 +448,11 @@ def preflight(ctx: Ctx, obj: str, max_handle_angle_deg: float = 10.0, on_unknown
             ctx.log(f"WARNING: handle orientation unknown (cup body not found); {msg} if it does not")
             if on_unknown == "abort":
                 raise SkillAbort(ctx.skill, "handle orientation unknown", instruction=msg)
-        elif abs(ang) > max_handle_angle_deg:
-            raise SkillAbort(ctx.skill, f"handle is {ang:+.0f} deg off radial (max {max_handle_angle_deg})",
+        elif abort_handle_angle_deg is not None and abs(ang) > abort_handle_angle_deg:
+            raise SkillAbort(ctx.skill, f"handle is {ang:+.0f} deg off radial (abort above {abort_handle_angle_deg})",
                              instruction=msg)
+        elif abs(ang) > max_handle_angle_deg:
+            ctx.log(f"WARNING: handle {ang:+.0f} deg off radial (> {max_handle_angle_deg}); {msg} if the grasp fails")
         else:
             ctx.log(f"handle {ang:+.1f} deg from radial: OK")
     elif kind == "top_pinch" and "ready_pose" in raw:
@@ -506,7 +520,9 @@ def _grasp_side_handle(ctx: Ctx, obj: str, raw: dict, expect_xy=None, tune: dict
         st = arm.state()
         phase = "target"
         run.targets(run.locate())
-        info = _locate_handle(ctx, obj, raw, expect_xy, 25.0, tune)     # script standoff (pre-parallax T) + scene check
+        # one detection (run.feature_px): script standoff from the PRE-parallax target + the scene check
+        info = {**ctx.located.get(obj, {}), **handle_targets(ctx.rig, ctx.geo, prof, run.feature_px, expect_xy),
+                "source": "hsv"}
         ctx.located[obj] = info
         run.S = info["standoff_xy"]
         if math.dist(run.T, info["xy"]) > 0.5:
@@ -529,6 +545,8 @@ def _grasp_side_handle(ctx: Ctx, obj: str, raw: dict, expect_xy=None, tune: dict
         gl = run.close_and_lift(got, grasp_cmd, mp)
         phase = "lift"
     except Abort as e:
+        if phase == "close":   # close_and_lift covers close + lift; GraspRun.stage knows which one failed
+            phase = run.res.phase
         ctx.log(f"ABORT at {phase}: {e}")
         state = "holding position"
         if phase in ("advance", "pre", "centre", "close"):
@@ -748,8 +766,10 @@ def place(ctx: Ctx, xy: Sequence[float], stepped: bool = True, z_expected: float
     sag = H.held_cmd[2] - H.held_meas[2]
     zc = P["carry_z_min"] + sag
     z_exp = P["release_z_expected"] if z_expected is None else z_expected
+    ur0 = rig.radial(xy)
+    back0 = [xy[0] - 50 * ur0[0], xy[1] - 50 * ur0[1]]
     for p in ([*H.held_cmd[:2], zc], [*arc_mid(rig, H.held_cmd, xy), zc], [xy[0], xy[1], zc],
-              [xy[0], xy[1], z_exp]):
+              [xy[0], xy[1], z_exp], [back0[0], back0[1], z_exp + 2.0], [back0[0], back0[1], z_exp + 42.0]):
         ux, uy = rig.radial(p)
         ctx.preview(p, (ux, uy, 0.0), H.yaw, "place")
     ctx.log(f"PLACE: holding efforts {eff_hold}, sag {sag:.1f}; carry cmd z {zc:.1f}")
