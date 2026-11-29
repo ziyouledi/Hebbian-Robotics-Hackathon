@@ -30,10 +30,9 @@ corrections (see "Honest limitations").
 
 ## Demo video
 
-**Final video: `~/data/hebbian-demo/submission_final.mp4`** (local file, kept out of Git; 1:58, 1920x1080). Title card
+**Final video: `~/data/hebbian-demo/submission_final.mp4`** (local file, kept out of Git; 1:46, 1920x1080). Title card
 "Barista-101: Gemini-planned coffee on a real SO-101", then "1) Coffee bag → cup" (run B5, 16:32:20-16:34:10, from the
-`FULLDEMO` recording) and "2) Pour 120° & return" (run A10, 16:13:24-16:15:22, from `taskA9_pour`; the A16 recording
-`FULLDEMO2` was still being written at the deadline). Overview camera left, wrist camera right, 2x speed. Cut by
+`FULLDEMO` recording) and "2) Pour 120° & return" (run A16, 16:39:50-16:41:25, from the `FULLDEMO2` recording). Overview camera left, wrist camera right, 2x speed. Cut by
 `/tmp/demo_final/seg.sh` + `mk.py` (PIL title/caption PNGs, ffmpeg hstack/vstack, no drawtext).
 
 ### Full flow result (real SO-101, 16:32-16:41)
