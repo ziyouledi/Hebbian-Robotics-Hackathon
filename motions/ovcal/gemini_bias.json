@@ -112,7 +112,12 @@
    "scenes": [
     "S3_1703",
     "S4_1712"
-   ]
+   ],
+   "user_adjust_mm": [
+    -9.1,
+    -4.2
+   ],
+   "user_adjust_note": "2026-11-29 17:35 user (watching B10): Gemini bag target ~10 mm too far FORWARD along the approach -> pull back 10 mm along the horizontal approach (0.908, 0.420); added after the fitted model by gemini_calib --mode absolute"
   },
   "coffee_bag@z85": {
    "model": "constant",
@@ -140,7 +145,12 @@
    "scenes": [
     "S3_1703",
     "S4_1712"
-   ]
+   ],
+   "user_adjust_mm": [
+    -9.1,
+    -4.2
+   ],
+   "user_adjust_note": "2026-11-29 17:35 user (watching B10): Gemini bag target ~10 mm too far FORWARD along the approach -> pull back 10 mm along the horizontal approach (0.908, 0.420); added after the fitted model by gemini_calib --mode absolute"
   }
  }
 }

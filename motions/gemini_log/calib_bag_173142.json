@@ -1,0 +1,16 @@
+{
+ "target": "bag",
+ "ts": "173142",
+ "time": "2026-11-29 17:31:42",
+ "mode": "calib",
+ "model": "gemini-3.8-flash",
+ "pose": "bag_grasp2",
+ "frame": "/tmp/rua-agent/gemini_calib/bag_173142.jpg",
+ "now": {
+  "error": "gemini: no point"
+ },
+ "gemini_s": 10.19,
+ "decision": "SKIP",
+ "reason": "error: RuntimeError: gemini: no point",
+ "total_s": 11.65
+}

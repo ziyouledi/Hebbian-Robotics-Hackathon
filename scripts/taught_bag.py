@@ -74,6 +74,8 @@ def main():
     ap.add_argument("--top-z", type=float, default=110.0, help="highest z of the taught grasp orientation (reach limit)")
     ap.add_argument("--grasp-pose", default="bag_grasp", help="pose name in poses.json (bag_grasp2 = hand-corrected)")
     ap.add_argument("--resume-holding", action="store_true", help="bag already gripped (stopped-short lift): continue lift/transit/drop")
+    ap.add_argument("--max-low-mm", type=float, default=6.0, help="accept a grasp up to this far below the taught z (no up-correct)")
+    ap.add_argument("--fine", action="store_true", help="old fine-stepped motion (default: few key points, 17:36)")
     ap.add_argument("--axis", type=float, default=0.0, help="enter/exit along the grasp approach axis this far (mm), e.g. 75")
     ap.add_argument("--retract-mm", type=float, default=0.0, help="after the lift, retract this far back along the approach before rising")
     ap.add_argument("--shift-xy", default="", help="shift the taught bag grasp by dx,dy mm")
@@ -115,11 +117,16 @@ def main():
         AX = ob["approach"]
         L = lambda t: [b[0] - t * AX[0], b[1] - t * AX[1], b[2] - t * AX[2]]   # back along the approach axis
         ax_steps = [a.axis * k / 5 for k in range(5, 0, -1)] if a.axis else []   # e.g. 75,60,45,30,15
+        if a.axis and not a.fine:      # user 17:36: few key points - axis entry/exit in 2 steps (75, 30)
+            ax_steps = [a.axis, 30.0]
         if a.axis:   # bag_grasp2: the taught orientation is reachable only along its own approach line near the rack
             E = L(a.axis)
             tin = [([E[0], E[1], 150.0], tilt_o(E[0], E[1], 60, yaw)), ([E[0], E[1], 135.0], tilt_o(E[0], E[1], 40, yaw))]
             tout = [([E[0], E[1], 135.0], tilt_o(E[0], E[1], 40, yaw)), ([E[0], E[1], 150.0], tilt_o(E[0], E[1], 50, yaw)),
                     ([285.0, 110.0, 160.0], tilt_o(285.0, 110.0, 60, yaw)), (hold[:3], tilt_o(hold[0], hold[1], hold[3], yaw))]
+            if not a.fine:             # one transfer in (home -> above the rack), two out (rise+tilt, hold)
+                tin = tin[1:]
+                tout = [tout[1], tout[3]]
         for k, (p_, o_) in enumerate(tin):
             T.preview(p_, o_, f"in{k}")
         if a.axis:
@@ -159,7 +166,7 @@ def main():
         else:
             T.gripper(a.open)
             for k, (p_, o_) in enumerate(tin):
-                T.move(p_, o_, 12 if k == 0 else 8, f"in{k}")
+                T.move(p_, o_, (12 if k == 0 else 8) if a.fine else 20, f"in{k}")
             if a.axis:
                 for t in ax_steps:
                     p_ = L(t)
@@ -169,14 +176,14 @@ def main():
                 got = T.move([b[0], b[1], b[2] + a.hover_dz + a.sag_ff], ob, 10, "hover")
                 zc = b[2] + a.hover_dz + a.sag_ff
             zfloor = b[2] - 12.0
-            for k in range(20):
+            for k in range(20 if a.fine else 2):
                 if got[2] <= b[2] + 1.0:
                     break
-                zc = max(zfloor, zc - min(5.0, got[2] - b[2]))
+                zc = max(zfloor, zc - (min(5.0, got[2] - b[2]) if a.fine else (got[2] - b[2])))
                 got = T.move([b[0], b[1], zc], ob, 4, f"down{k}")
                 if zc <= zfloor:
                     break
-            while got[2] < b[2] - 1.5 and zc < b[2] + 15:   # overshoot: correct upward only
+            while got[2] < b[2] - a.max_low_mm and zc < b[2] + 15:   # overshoot > max_low_mm only (B10: +3.6 up-correct jumped +12)
                 zc += b[2] - got[2]
                 got = T.move([b[0], b[1], zc], ob, 3, "up-correct")
             log(f"at grasp: measured {got} vs taught {b} (xy {math.dist(got[:2], b[:2]):.1f}, dz {got[2] - b[2]:+.1f}), cmd z {zc:.1f}")
@@ -187,13 +194,19 @@ def main():
             log(f"CLOSE: kind {g.get('kind')} opening {o1:.4f} (taught {B['gripper_opening']})")
             T.H("camera", "snapshot", "--out", str(out / "wrist_closed.jpg"), "wrist")
             if g.get("kind") != "stopped_short" or o1 < BAG_MIN:
+                # empty close: get safely out; StoppedShort on the exit is NOT fatal (near the reach limit)
                 T.gripper(a.open)
                 if a.axis:
                     for t in ax_steps[::-1]:
-                        p_ = L(t); T.move([p_[0], p_[1], p_[2] + (zc - got[2])], ob, 6, f"axis out {t:.0f}")
+                        p_ = L(t); soft_move(T, [p_[0], p_[1], p_[2] + (zc - got[2])], ob, 5, f"axis out {t:.0f}", min_open=0.0)
+                    for p_, o_ in tin[::-1]:
+                        soft_move(T, p_, o_, 10, "exit up", min_open=0.0)
                 else:
-                    T.move([b[0], b[1], zc + a.hover_dz], ob, 6, "retreat up")
-                raise Abort(f"close empty (kind {g.get('kind')}, opening {o1:.4f}); opened and raised")
+                    soft_move(T, [b[0], b[1], zc + a.hover_dz], ob, 6, "retreat up", min_open=0.0)
+                res["result"] = "BAG_MISSED"
+                res["close"] = {"kind": g.get("kind"), "opening": o1}
+                log(f"BAG_MISSED: close {g.get('kind')} opening {o1:.4f}; opened and withdrawn to {T.pos()}")
+                return
             sag = zc - got[2]
         lift_pts = [L(t) for t in ax_steps[::-1]] if a.axis else [[b[0], b[1], z] for z in lifts]
         if a.resume_holding:            # B6: resume after a stopped-short lift; skip lift points already below us
@@ -208,7 +221,7 @@ def main():
             if o < BAG_MIN:
                 raise Abort("bag lost during the lift")
         for k, (p_, o_) in enumerate(tout):
-            got = soft_move(T, [p_[0], p_[1], p_[2] + sag], o_, 6, f"out{k}")
+            got = soft_move(T, [p_[0], p_[1], p_[2] + sag], o_, 6 if a.fine else 12, f"out{k}")
             o = T.opening()
             log(f"  {p_} measured {got} opening {o:.4f}")
             if o < BAG_MIN:

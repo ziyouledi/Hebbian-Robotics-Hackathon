@@ -103,6 +103,8 @@ def absolute_dmm(target: str, gemini_px, cam, bias: dict):
     b = bias["objects"][T["label"]]
     w = cam.pixel_to_world(float(gemini_px[0]), float(gemini_px[1]), float(b["z_plane"]))
     tgt = gb.apply(b, w[:2])
+    if b.get("user_adjust_mm"):                         # user feedback term (e.g. bag ~10 mm too far forward, 17:35)
+        tgt = np.asarray(tgt, float) + np.asarray(b["user_adjust_mm"], float)
     pose = {p["pose"]: p for p in json.loads(POSES.read_text())["poses"]}[T["pose"]]
     txy = pose["tool"].get("commanded_mm", pose["tool"]["position_mm"])[:2]
     return tgt, tgt - np.asarray(txy, float), b

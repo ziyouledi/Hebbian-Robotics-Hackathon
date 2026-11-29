@@ -1,0 +1,36 @@
+{
+ "target": "bag",
+ "ts": "173221",
+ "time": "2026-11-29 17:32:21",
+ "mode": "calib",
+ "model": "gemini-3.8-flash",
+ "pose": "bag_grasp2",
+ "frame": "/tmp/rua-agent/gemini_calib/bag_173221.jpg",
+ "now": {
+  "gemini_px": [
+   458.9,
+   561.2
+  ],
+  "calls": [
+   [
+    457.0,
+    560.9
+   ],
+   [
+    460.8,
+    561.6
+   ]
+  ],
+  "call_spread_px": 3.9,
+  "rack_px": [
+   465.3,
+   568.4
+  ],
+  "bag_rack_px": 9.6,
+  "agree": true
+ },
+ "gemini_s": 14.41,
+ "decision": "SKIP",
+ "reason": "error: RuntimeError: no reference motions/gemini_calib/reference_bag.json (run --save-reference in the proven scene)",
+ "total_s": 15.87
+}

@@ -1,0 +1,57 @@
+{
+ "target": "cup",
+ "ts": "171943",
+ "time": "2026-11-29 17:19:43",
+ "mode": "absolute",
+ "model": "gemini-3.8-flash",
+ "pose": "cup_grasp_a16",
+ "frame": "/tmp/rua-agent/world3d_live_171243.jpg",
+ "now": {
+  "gemini_px": [
+   700.2,
+   145.4
+  ],
+  "calls": [
+   [
+    700.2,
+    145.4
+   ]
+  ],
+  "hsv_px": [
+   703.3,
+   147.8
+  ],
+  "gemini_hsv_px": 3.9,
+  "agree": true
+ },
+ "gemini_s": 3.92,
+ "target_xy": [
+  319.5,
+  -138.5
+ ],
+ "taught_xy": [
+  319.6,
+  -138.6
+ ],
+ "dmm": [
+  -0.1,
+  0.1
+ ],
+ "d_mm": 0.1,
+ "decision": "SKIP",
+ "reason": "|d| 0.1 < 4.0 mm (in place)",
+ "candidate_flags": "--shift-right-mm=-0.1 --deeper-mm=-0.1",
+ "flags": "",
+ "bias": {
+  "model": "constant",
+  "offset": [
+   8.550743723556744,
+   9.167645445055703
+  ],
+  "n": 3,
+  "loo_rms": 0.6848120181798308,
+  "confidence": "low",
+  "fitted_at": "2026-11-29 17:19:24"
+ },
+ "total_s": 3.94
+}
