@@ -1,0 +1,248 @@
+"""Gemini CALIBRATION before a taught pick: relative pixel shift vs a reference frame -> small robot-XY correction.
+
+No arm motion (camera + Gemini only). Lessons designed around:
+  1. the absolute px->robot fit (motions/ovcal/homography_cam2_fromlogs.json) has ~50 mm error -> only its LOCAL
+     linear part (Jacobian, mm/px + axis orientation) is used, on a pixel DELTA.
+  2. B2: the reference px came from another frame/detector and Gemini confused the bag with the white rack ->
+     the reference is captured here with the SAME camera, prompt and detector (--save-reference, object in its
+     proven place); the bag prompt excludes the rack and two calls must agree.
+  3. Gemini's handle bias (~15 mm toward the base, 20-30 mm left) is constant -> cancels in Gemini-now - Gemini-ref.
+
+  .venv/bin/python scripts/gemini_calib.py --target cup --save-reference    # proven scene, arm parked
+  .venv/bin/python scripts/gemini_calib.py --target bag                     # -> CALIB line + FLAGS line
+
+Last stdout line is always `FLAGS <args for the pick script>` (empty on SKIP / any failure; exit code 0).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+CALIB_DIR = ROOT / "motions/gemini_calib"
+LOG = ROOT / "motions/gemini_log"
+FIT = ROOT / "motions/ovcal/homography_cam2_fromlogs.json"
+POSES = ROOT / "motions/teach/teach1/poses.json"
+PAN = (38.8, 0.0)                       # same pan axis as taught_cup_to_plate.py / taught_bag.py
+GREEN_LO, GREEN_HI = (40, 60, 60), (86, 255, 255)
+MIN_MM, AGREE_PX, BAG_AGREE_PX = 4.0, 15.0, 8.0
+
+TARGETS = {
+    "cup": dict(pose="cup_grasp_a16", label="handle_strip", objects={
+        "handle_strip": "the centre of the small GREEN sticker strip on the handle of the black cup"}),
+    "bag": dict(pose="bag_grasp2", label="coffee_bag", objects={
+        "coffee_bag": "the centre of the printed paper coffee drip bag itself (NOT the white rack/stand holding it, "
+                      "NOT any cup); point at the bag's paper body",
+        "white_rack": "the centre of the white rack / stand that holds the coffee bag"}),
+}
+
+
+# ----------------------------------------------------------------------------------------------- pure helpers
+def jacobian(fit: dict, px) -> np.ndarray:
+    """Local d(robot XY mm)/d(px) at px. Affine fit -> its linear part; homography -> numeric derivative."""
+    if "A" in fit:
+        return np.array(fit["A"], np.float64)[:, :2]
+    Hi = np.linalg.inv(np.array(fit["H_tool_to_px"], np.float64))
+
+    def f(p):
+        q = Hi @ np.array([p[0], p[1], 1.0])
+        return q[:2] / q[2]
+    e = 1.0
+    return np.c_[(f((px[0] + e, px[1])) - f((px[0] - e, px[1]))) / (2 * e),
+                 (f((px[0], px[1] + e)) - f((px[0], px[1] - e))) / (2 * e)]
+
+
+def delta_mm(J: np.ndarray, px_now, px_ref) -> np.ndarray:
+    return J @ (np.asarray(px_now, float) - np.asarray(px_ref, float))
+
+
+def gripper_frame(dxy, target_xy, pan=PAN):
+    """World dXY -> (deeper, right) exactly as taught_cup_to_plate.py applies them (u = radial pan->target)."""
+    ux, uy = target_xy[0] - pan[0], target_xy[1] - pan[1]
+    n = math.hypot(ux, uy); ux, uy = ux / n, uy / n
+    rx, ry = uy, -ux
+    return dxy[0] * ux + dxy[1] * uy, dxy[0] * rx + dxy[1] * ry
+
+
+def decide(dmm, apply_max_mm: float, agree: bool = True):
+    """-> (APPLY|SKIP, reason)."""
+    d = float(math.hypot(*dmm))
+    if not agree:
+        return "SKIP", "detectors disagree"
+    if d < MIN_MM:
+        return "SKIP", f"|d| {d:.1f} < {MIN_MM} mm (in place)"
+    if d > apply_max_mm:
+        return "SKIP", f"WARN object moved a lot ({d:.1f} > {apply_max_mm} mm), re-teach"
+    return "APPLY", "ok"
+
+
+def flags_for(target: str, dmm, target_xy) -> str:
+    if target == "bag":
+        return f"--shift-xy={round(float(dmm[0]), 1) + 0.0},{round(float(dmm[1]), 1) + 0.0}"
+    deeper, right = gripper_frame(dmm, target_xy)
+    return f"--shift-right-mm={round(right, 1) + 0.0} --deeper-mm={round(deeper, 1) + 0.0}"
+
+
+def measure(img, target: str, locate, hsv=None, n: int = 1) -> dict:
+    """Gemini (n calls, median) [+ HSV green strip near it for the cup] -> {px, gemini_px, hsv_px, agree, ...}."""
+    T = TARGETS[target]
+    calls = []
+    for _ in range(n):
+        pts = locate(img, T["objects"])
+        if T["label"] in pts:
+            calls.append(pts)
+    if not calls:
+        return dict(error="gemini: no point")
+    g = np.median([c[T["label"]][:2] for c in calls], axis=0)
+    out = dict(gemini_px=[round(float(v), 1) for v in g], calls=[[round(float(v), 1) for v in c[T["label"]][:2]] for c in calls])
+    agree = True
+    if target == "cup":
+        h = hsv(img, g) if hsv else None
+        out["hsv_px"] = None if h is None else [round(float(v), 1) for v in h]
+        out["gemini_hsv_px"] = None if h is None else round(float(np.hypot(*(np.array(h) - g))), 1)
+        agree = h is not None and out["gemini_hsv_px"] <= AGREE_PX
+    else:
+        sp = [math.dist(a, b) for a in out["calls"] for b in out["calls"]]
+        out["call_spread_px"] = round(max(sp), 1) if sp else 0.0
+        racks = [c["white_rack"][:2] for c in calls if "white_rack" in c]
+        if racks:
+            r = np.median(racks, axis=0)
+            out["rack_px"] = [round(float(v), 1) for v in r]
+            out["bag_rack_px"] = round(float(np.hypot(*(g - r))), 1)
+        agree = out["call_spread_px"] <= BAG_AGREE_PX
+    out["agree"] = bool(agree)
+    return out
+
+
+# ----------------------------------------------------------------------------------------------- live I/O
+def load_env():
+    for name in (".env", ".livekit.env"):
+        p = ROOT / name
+        if not p.exists():
+            continue
+        for line in p.read_text().splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.replace("export ", "").strip(), v.strip().strip('"').strip("'"))
+
+
+def grab(out_jpg: Path):
+    import cv2
+    subprocess.run(["uv", "run", "-q", "--with", "livekit", "--with", "livekit-api", "--with", "opencv-python-headless",
+                    "--with", "numpy", "python", "-I", str(ROOT / "scripts/lk_overview_grab.py"), "station-d57093ff42f6",
+                    "overview-2", str(out_jpg), "1"], env=dict(os.environ), check=True, capture_output=True, timeout=45)
+    im = cv2.imread(str(out_jpg))
+    if im is None:
+        raise RuntimeError("no overview frame")
+    return im
+
+
+def live_locate(timeout_s: float):
+    sys.path.insert(0, str(ROOT / "src"))
+    from hackathon.real.gemini_scene import locate_scene
+    model = os.environ.get("GEMINI_LOCATE_MODEL", "gemini-3.8-flash")
+    return lambda img, objs: locate_scene(img, objs, model=model, timeout_s=timeout_s, retries=0), model
+
+
+def live_hsv(img, near, r=60):
+    sys.path.insert(0, str(ROOT / "src"))
+    from hackathon.real.overview import hsv_blob
+    u, v = near
+    b = hsv_blob(img, GREEN_LO, GREEN_HI, 150, roi=(u - r, u + r, v - r, v + r), near=(u, v))
+    return None if b is None else (b.u, b.v)
+
+
+def readme_row(rec):
+    md = LOG / "README.md"
+    with md.open("a") as fh:
+        fh.write(f"| calib_{rec['target']}_{rec['ts']} | {rec['time']} | {rec['mode']} | "
+                 f"gemini {rec.get('now', {}).get('gemini_px')} hsv {rec.get('now', {}).get('hsv_px')} ref {rec.get('ref_px')} | "
+                 f"dpx {rec.get('dpx')} dmm {rec.get('dmm')} -> {rec.get('decision')} {rec.get('flags') or ''} ({rec.get('reason')}) | |\n")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--target", choices=list(TARGETS), required=True)
+    ap.add_argument("--save-reference", action="store_true")
+    ap.add_argument("--apply-max-mm", type=float, default=15.0)
+    ap.add_argument("--image", help="offline frame instead of a live LiveKit grab")
+    ap.add_argument("--timeout", type=float, default=10.0, help="Gemini budget (s) for the whole measurement")
+    a = ap.parse_args(argv)
+    t0 = time.time()
+    ts = time.strftime("%H%M%S")
+    rec = dict(target=a.target, ts=ts, time=time.strftime("%F %T"), mode="save-reference" if a.save_reference else "calib")
+    flags = ""
+    try:
+        import cv2
+        load_env()
+        T = TARGETS[a.target]
+        pose = {p["pose"]: p for p in json.loads(POSES.read_text())["poses"]}[T["pose"]]
+        txy = pose["tool"].get("commanded_mm", pose["tool"]["position_mm"])[:2]
+        work = Path("/tmp/rua-agent/gemini_calib"); work.mkdir(parents=True, exist_ok=True)
+        frame = Path(a.image) if a.image else work / f"{a.target}_{ts}.jpg"
+        img = cv2.imread(str(frame)) if a.image else grab(frame)
+        n = 3 if a.save_reference else (2 if a.target == "bag" else 1)
+        locate, model = live_locate(a.timeout if a.save_reference else a.timeout / n)
+        rec.update(model=model, pose=T["pose"], frame=str(frame))
+        tg = time.time()
+        m = measure(img, a.target, locate, live_hsv, n=n)
+        rec.update(now=m, gemini_s=round(time.time() - tg, 2))
+        if "error" in m:
+            raise RuntimeError(m["error"])
+        CALIB_DIR.mkdir(parents=True, exist_ok=True)
+        ref_json = CALIB_DIR / f"reference_{a.target}.json"
+        if a.save_reference:
+            if not m["agree"]:
+                raise RuntimeError(f"reference not saved: detectors disagree {m}")
+            shutil.copy(frame, CALIB_DIR / f"reference_{a.target}.jpg")
+            ref = dict(target=a.target, pose=T["pose"], pose_xy=txy, time=rec["time"], model=model, **m)
+            ref_json.write_text(json.dumps(ref, indent=1))
+            rec.update(decision="REFERENCE", ref_px=m["gemini_px"], reason=f"saved {ref_json.relative_to(ROOT)}")
+            print(f"CALIB {a.target} REFERENCE saved: gemini {m['gemini_px']} hsv {m.get('hsv_px')} -> {ref_json.relative_to(ROOT)}")
+        else:
+            if not ref_json.exists():
+                raise RuntimeError(f"no reference {ref_json.relative_to(ROOT)} (run --save-reference in the proven scene)")
+            ref = json.loads(ref_json.read_text())
+            # like-with-like: Gemini-now vs Gemini-ref (constant Gemini bias cancels); HSV only gates agreement
+            dpx = np.array(m["gemini_px"]) - np.array(ref["gemini_px"])
+            J = jacobian(json.loads(FIT.read_text()), ref["gemini_px"])
+            dmm = J @ dpx
+            dec, why = decide(dmm, a.apply_max_mm, m["agree"])
+            if a.target == "cup" and m.get("hsv_px") and ref.get("hsv_px"):
+                rec["dmm_hsv"] = [round(float(v), 1) for v in J @ (np.array(m["hsv_px"]) - np.array(ref["hsv_px"]))]
+            f = flags_for(a.target, dmm, txy)
+            rec.update(ref_px=ref["gemini_px"], dpx=[round(float(v), 1) for v in dpx], dmm=[round(float(v), 1) for v in dmm],
+                       d_mm=round(float(np.hypot(*dmm)), 1), decision=dec, reason=why, candidate_flags=f,
+                       flags=f if dec == "APPLY" else "", mm_per_px=[round(float(v), 4) for v in np.linalg.svd(J, compute_uv=False)])
+            flags = rec["flags"]
+            if why.startswith("WARN"):
+                print(f"WARN {a.target}: object moved a lot ({rec['d_mm']} mm > {a.apply_max_mm}), re-teach")
+            print(f"CALIB {a.target} dpx=({dpx[0]:+.1f},{dpx[1]:+.1f}) dmm=({dmm[0]:+.1f},{dmm[1]:+.1f}) |d|={rec['d_mm']:.1f} "
+                  f"-> {dec} ({why}) {f if dec == 'APPLY' else ''}  [gemini {m['gemini_px']} hsv {m.get('hsv_px')} "
+                  f"agree={m['agree']} {rec['gemini_s']}s]")
+    except Exception as e:  # noqa: BLE001 - calibration must never block the demo
+        rec.update(decision="SKIP", reason=f"error: {type(e).__name__}: {str(e)[:200]}")
+        print(f"CALIB {a.target} -> SKIP (error: {rec['reason']})")
+    rec["total_s"] = round(time.time() - t0, 2)
+    try:
+        LOG.mkdir(parents=True, exist_ok=True)
+        (LOG / f"calib_{a.target}_{ts}.json").write_text(json.dumps(rec, indent=1))
+        readme_row(rec)
+    except Exception as e:  # noqa: BLE001
+        print(f"calib log failed: {e}")
+    print(f"FLAGS {flags}".rstrip())
+    return rec
+
+
+if __name__ == "__main__":
+    main()

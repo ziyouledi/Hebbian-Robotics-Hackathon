@@ -47,3 +47,6 @@ motions/teach/**/*.png
 
 # gemini scene log frames
 motions/gemini_log/*.jpg
+
+# gemini calibration reference frames
+motions/gemini_calib/*.jpg

@@ -1,0 +1,31 @@
+{
+ "target": "cup",
+ "ts": "170352",
+ "time": "2026-11-29 17:03:52",
+ "mode": "calib",
+ "model": "gemini-3.8-flash",
+ "pose": "cup_grasp_a16",
+ "frame": "/tmp/rua-agent/gemini_calib/cup_170352.jpg",
+ "now": {
+  "gemini_px": [
+   697.6,
+   144.7
+  ],
+  "calls": [
+   [
+    697.6,
+    144.7
+   ]
+  ],
+  "hsv_px": [
+   703.2,
+   148.5
+  ],
+  "gemini_hsv_px": 6.7,
+  "agree": true
+ },
+ "gemini_s": 3.16,
+ "decision": "SKIP",
+ "reason": "error: RuntimeError: no reference motions/gemini_calib/reference_cup.json (run --save-reference in the proven scene)",
+ "total_s": 4.68
+}
