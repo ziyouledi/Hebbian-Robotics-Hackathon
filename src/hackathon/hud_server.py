@@ -215,6 +215,7 @@ class BaristaHUDApp:
         self.order_url: str | None = None
         self.cup_ready = threading.Event()  # operator presses "Cup ready" after setting out the right cup
         self.next_cup: dict | None = None
+        self._last_failure: str | None = None  # kept on screen until the operator presses Cup ready again
 
     def pour_for_order(self, order: Order) -> str:
         """Order-queue executor: ask the operator for the right cup, wait for "Cup ready",
@@ -224,6 +225,11 @@ class BaristaHUDApp:
         with self._lock:
             self.next_cup = {"order_id": order.id, "drink": item.name, "cup": item.cup}
             self.job_status = f"Order #{order.id} {item.name}: put {cup} in place, then press Cup ready."
+            if self._last_failure:  # the next order's prompt must not hide that the arm stopped mid-skill
+                self.job_status = (
+                    f"PREVIOUS ORDER FAILED, check the arm and what it holds first ({self._last_failure}). "
+                    + self.job_status
+                )
         self.cup_ready.clear()
         self.cup_ready.wait()
         while True:
@@ -231,6 +237,7 @@ class BaristaHUDApp:
                 if not self._busy:
                     self._busy = True
                     self.next_cup = None
+                    self._last_failure = None
                     self.job_status = f"Making order #{order.id}: {item.name}"
                     break
             time.sleep(0.2)
@@ -238,6 +245,8 @@ class BaristaHUDApp:
             text, is_error = asyncio.run(self._run_steps(list(item.steps), label=f"order_{order.id}"))
             with self._lock:
                 self.job_status = f"Order #{order.id} {'FAILED' if is_error else 'done'}: {text}"
+                if is_error:
+                    self._last_failure = f"order #{order.id}: {text}"
             if is_error:
                 raise RuntimeError(text)
             return text

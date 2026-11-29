@@ -128,6 +128,7 @@ async def run_self_test(
                 f"  -> {res_steep[0].text} | brewed coffee strength={sim.coffee_brew_strength:.2f} "
                 f"(initial bag pos={coffee_pos_before.round(3)})"
             )
+            assert not res_steep[0].is_error, res_steep[0].text
             jpg1 = adapter.latest_annotated_jpeg()
             if jpg1:
                 (out_dir / "1_after_coffee_steep.jpg").write_bytes(jpg1)
@@ -154,6 +155,7 @@ async def run_self_test(
                 f"(min open-jaw clearance={sim.min_scoop_approach_clearance_mm:+.2f} mm), "
                 f"Cup wall hits={sim.cup_wall_hit_count}"
             )
+            assert not res_pour[0].is_error, res_pour[0].text
             assert sim.scoop_collision_count == 0, (
                 f"Gripper STL collided with scoop {sim.scoop_collision_count} times "
                 f"(min clearance {sim.min_scoop_approach_clearance_mm:+.2f} mm)!"
