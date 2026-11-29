@@ -128,3 +128,8 @@ def test_order_executor_empty_plan_no_arm():
 
     ex = make_order_executor("live", planner=_fake_planner([]), runner=lambda c: pytest.fail("ran"), log=lambda m: None)
     assert "no arm tasks" in ex(_order("Teh O"))
+
+
+def test_prompt_has_only_kopi_rule(cat):
+    s = build_prompt("make me a teh c", cat, with_frame=False)
+    assert "EMPTY plan" in s and "only kopi today" in s

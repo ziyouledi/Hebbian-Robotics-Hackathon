@@ -53,8 +53,9 @@ RECIPE = """Coffee recipe ("make me a coffee", "one kopi", "coffee please", ...)
 Partial requests map to single tasks: "put the coffee bag in the cup" -> [bag_into_cup];
 "pour the black cup into the clear cup" / "add hot water" -> [pour_black_cup];
 "put the black cup on the MacBook" -> [cup_to_macbook]. Never repeat a task unless explicitly asked.
-There is NO milk, tea bag or sugar task: for a milk / tea drink do what the catalogue allows (e.g. Kopi C -> the
-coffee recipe) and say in the summary what you could not add. If the request cannot be done with these tasks (or is unsafe / not a robot request), return an empty plan and say
+There is NO milk, tea bag or sugar task. Any coffee/kopi drink (Kopi O, Kopi C, ...) -> the coffee recipe, and say
+in the summary that milk/sugar is not added. Any unsupported drink (teh / tea, milo, juice, ...) -> an EMPTY plan
+with a polite summary like "Sorry ah, only kopi today!". If the request cannot be done with these tasks (or is unsafe / not a robot request), return an empty plan and say
 why in the summary."""
 
 
