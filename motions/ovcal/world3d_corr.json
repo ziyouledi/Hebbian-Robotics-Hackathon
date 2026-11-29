@@ -1,0 +1,554 @@
+{
+ "model": "gemini-3.8-flash",
+ "label": {
+  "gripper_tip": "the tip of the robot arm's gripper: the midpoint between the two white jaw fingertips at the very end of the arm"
+ },
+ "rows": [
+  {
+   "run": "B3",
+   "step": "down4",
+   "wall": "16:26:03",
+   "video": "20261129-160927_taskA9_pour_overview-2.mp4",
+   "t_video": 995.53,
+   "xyz_mm": [
+    310.8,
+    138.5,
+    45.5
+   ],
+   "uv": [
+    423.7,
+    565.2
+   ],
+   "conf": 0.8,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "B3",
+   "step": "retreat up",
+   "wall": "16:26:15",
+   "video": "20261129-160927_taskA9_pour_overview-2.mp4",
+   "t_video": 1007.93,
+   "xyz_mm": [
+    312.3,
+    139.2,
+    77.1
+   ],
+   "uv": [
+    463.4,
+    433.4
+   ],
+   "conf": 0.8,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A9",
+   "step": "adv45",
+   "wall": "16:10:53",
+   "video": "20261129-160927_taskA9_pour_overview-2.mp4",
+   "t_video": 85.53,
+   "xyz_mm": [
+    307.1,
+    -119.4,
+    108.8
+   ],
+   "uv": [
+    697.6,
+    176.4
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A10",
+   "step": "adv45",
+   "wall": "16:13:50",
+   "video": "20261129-160927_taskA9_pour_overview-2.mp4",
+   "t_video": 262.53,
+   "xyz_mm": [
+    313.9,
+    -131.2,
+    110.2
+   ],
+   "uv": [
+    678.4,
+    104.4
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A16",
+   "step": "putback4",
+   "wall": "16:41:10",
+   "video": "20261129-163530_FULLDEMO2_overview-2.mp4",
+   "t_video": 339.57,
+   "xyz_mm": [
+    320.7,
+    -137.2,
+    112.8
+   ],
+   "uv": [
+    670.7,
+    146.2
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A12",
+   "step": "back out",
+   "wall": "16:20:16",
+   "video": "20261129-160927_taskA9_pour_overview-2.mp4",
+   "t_video": 648.93,
+   "xyz_mm": [
+    276.0,
+    -113.0,
+    116.6
+   ],
+   "uv": [
+    720.6,
+    164.2
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A9",
+   "step": "test lift",
+   "wall": "16:10:59",
+   "video": "20261129-160927_taskA9_pour_overview-2.mp4",
+   "t_video": 91.93,
+   "xyz_mm": [
+    308.3,
+    -120.0,
+    118.0
+   ],
+   "uv": [
+    698.9,
+    177.8
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A10",
+   "step": "test lift",
+   "wall": "16:13:56",
+   "video": "20261129-160927_taskA9_pour_overview-2.mp4",
+   "t_video": 268.93,
+   "xyz_mm": [
+    315.2,
+    -131.8,
+    118.6
+   ],
+   "uv": [
+    691.2,
+    144.7
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A11",
+   "step": "test lift",
+   "wall": "16:17:15",
+   "video": "20261129-160927_taskA9_pour_overview-2.mp4",
+   "t_video": 467.53,
+   "xyz_mm": [
+    315.4,
+    -131.9,
+    119.3
+   ],
+   "uv": [
+    706.6,
+    177.1
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A15",
+   "step": "test lift",
+   "wall": "16:34:46",
+   "video": "20261129-162303_FULLDEMO_overview-2.mp4",
+   "t_video": 701.93,
+   "xyz_mm": [
+    316.6,
+    -129.4,
+    119.3
+   ],
+   "uv": [
+    678.4,
+    149.0
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A16",
+   "step": "test lift",
+   "wall": "16:40:00",
+   "video": "20261129-163530_FULLDEMO2_overview-2.mp4",
+   "t_video": 269.57,
+   "xyz_mm": [
+    320.1,
+    -134.2,
+    121.7
+   ],
+   "uv": [
+    665.6,
+    144.7
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A17",
+   "step": "test lift",
+   "wall": "16:42:50",
+   "video": "20261129-163530_FULLDEMO2_overview-2.mp4",
+   "t_video": 439.57,
+   "xyz_mm": [
+    319.5,
+    -136.0,
+    122.1
+   ],
+   "uv": [
+    677.1,
+    142.6
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A16",
+   "step": "retreat up",
+   "wall": "16:41:21",
+   "video": "20261129-163530_FULLDEMO2_overview-2.mp4",
+   "t_video": 350.97,
+   "xyz_mm": [
+    282.9,
+    -118.6,
+    137.5
+   ],
+   "uv": [
+    734.7,
+    118.1
+   ],
+   "conf": 1.0,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "B2",
+   "step": "retreat 150 tilt60",
+   "wall": "16:25:27",
+   "video": "20261129-160927_taskA9_pour_overview-2.mp4",
+   "t_video": 959.93,
+   "xyz_mm": [
+    318.9,
+    120.9,
+    138.4
+   ],
+   "uv": [
+    457.0,
+    454.3
+   ],
+   "conf": 0.8,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A11",
+   "step": "retreat up",
+   "wall": "16:18:38",
+   "video": "20261129-160927_taskA9_pour_overview-2.mp4",
+   "t_video": 550.93,
+   "xyz_mm": [
+    274.9,
+    -113.0,
+    138.8
+   ],
+   "uv": [
+    747.5,
+    160.6
+   ],
+   "conf": 0.9,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A15",
+   "step": "retreat up",
+   "wall": "16:35:38",
+   "video": "20261129-162303_FULLDEMO_overview-2.mp4",
+   "t_video": 753.93,
+   "xyz_mm": [
+    280.8,
+    -112.6,
+    138.9
+   ],
+   "uv": [
+    747.5,
+    146.2
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A10",
+   "step": "retreat up",
+   "wall": "16:15:18",
+   "video": "20261129-160927_taskA9_pour_overview-2.mp4",
+   "t_video": 350.93,
+   "xyz_mm": [
+    275.2,
+    -112.6,
+    139.3
+   ],
+   "uv": [
+    764.2,
+    175.0
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "B5",
+   "step": "retreat",
+   "wall": "16:34:07",
+   "video": "20261129-162303_FULLDEMO_overview-2.mp4",
+   "t_video": 662.93,
+   "xyz_mm": [
+    240.0,
+    58.0,
+    169.3
+   ],
+   "uv": [
+    687.4,
+    391.7
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "B5",
+   "step": "out3",
+   "wall": "16:33:32",
+   "video": "20261129-162303_FULLDEMO_overview-2.mp4",
+   "t_video": 627.53,
+   "xyz_mm": [
+    239.1,
+    61.4,
+    176.3
+   ],
+   "uv": [
+    618.2,
+    464.4
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A17",
+   "step": "pour pose",
+   "wall": "16:43:06",
+   "video": "20261129-163530_FULLDEMO2_overview-2.mp4",
+   "t_video": 455.57,
+   "xyz_mm": [
+    254.1,
+    4.8,
+    203.9
+   ],
+   "uv": [
+    650.2,
+    349.9
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A10",
+   "step": "pour pose",
+   "wall": "16:14:13",
+   "video": "20261129-160927_taskA9_pour_overview-2.mp4",
+   "t_video": 285.53,
+   "xyz_mm": [
+    253.0,
+    -4.7,
+    204.2
+   ],
+   "uv": [
+    672.0,
+    322.6
+   ],
+   "conf": 0.9,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A13",
+   "step": "over",
+   "wall": "16:21:20",
+   "video": "20261129-160927_taskA9_pour_overview-2.mp4",
+   "t_video": 712.53,
+   "xyz_mm": [
+    253.1,
+    -5.1,
+    215.2
+   ],
+   "uv": [
+    665.6,
+    272.2
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A10",
+   "step": "over",
+   "wall": "16:14:11",
+   "video": "20261129-160927_taskA9_pour_overview-2.mp4",
+   "t_video": 283.53,
+   "xyz_mm": [
+    253.1,
+    -5.1,
+    215.4
+   ],
+   "uv": [
+    681.0,
+    284.4
+   ],
+   "conf": 0.95,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A17",
+   "step": "raise more",
+   "wall": "16:42:58",
+   "video": "20261129-163530_FULLDEMO2_overview-2.mp4",
+   "t_video": 447.57,
+   "xyz_mm": [
+    321.6,
+    -137.0,
+    215.9
+   ],
+   "uv": [
+    681.0,
+    30.2
+   ],
+   "conf": 0.8,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A17",
+   "step": "over",
+   "wall": "16:43:04",
+   "video": "20261129-163530_FULLDEMO2_overview-2.mp4",
+   "t_video": 453.57,
+   "xyz_mm": [
+    254.2,
+    4.8,
+    216.1
+   ],
+   "uv": [
+    675.8,
+    319.0
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  },
+  {
+   "run": "A15",
+   "step": "raise more",
+   "wall": "16:34:52",
+   "video": "20261129-162303_FULLDEMO_overview-2.mp4",
+   "t_video": 707.53,
+   "xyz_mm": [
+    319.1,
+    -130.5,
+    218.3
+   ],
+   "uv": [
+    681.0,
+    59.8
+   ],
+   "conf": 0.85,
+   "image_size": [
+    1280,
+    720
+   ]
+  }
+ ]
+}
