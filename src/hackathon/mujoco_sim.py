@@ -4,7 +4,7 @@ Connects to `rua serve --profile configs/sim_soft_gripper.toml` over `PlantConne
 (`arm.plant.sock`), models physical grasping of:
   1) Upright Lipton yellow tea bag in Slot 1,
   2) Upright folded & stapled Kopi coffee bag in Slot 2,
-  3) 70ml dark-grey flat-handled milk scoop on a 5.5 cm riser box,
+  3) 70ml dark-grey flat-handled milk scoop on a white 5.5 cm riser box,
 and renders the horizontal `side_level_cam` (with Royal-Blue backdrop behind the clear cup)
 directly into `LiquidAnalyzer` (`vision.py`) + optional 3D MuJoCo viewer & Web HUD!
 """
@@ -152,7 +152,7 @@ def build_barista_mjspec() -> mujoco.MjSpec:
         type=mujoco.mjtGeom.mjGEOM_BOX,
         size=[0.036, 0.036, 0.031],
         pos=[0.0, 0.0, 0.031],
-        rgba=[0.92, 0.78, 0.32, 1.0],
+        rgba=[0.95, 0.95, 0.94, 1.0],  # white, like the on-site riser
     )
     riser.contype = 1
     riser.conaffinity = 1
@@ -216,13 +216,16 @@ def build_barista_mjspec() -> mujoco.MjSpec:
     handle.conaffinity = 3
     handle.condim = 4
     handle.friction = [2.6, 0.10, 0.03]
-    # Matte neon-green strip sticker on top of the flat scoop handle for wrist-camera Eye-in-Hand centering!
+    # Orange sticky-tab strip on top of the flat scoop handle for wrist-camera Eye-in-Hand centering.
+    # Orange, not green: the coffee bag is green and both are in view on the wide bag scan.
+    # The on-hand tab is OpenCV hue ~20 (photo, white-balanced). The sim's two lights over-expose bright
+    # colors and clip orange to yellow, so this RGBA is darker: it renders at hue ~19 in the wrist camera.
     handle_sticker = scoop.add_geom(
         name="scoop_handle_sticker",
         type=mujoco.mjtGeom.mjGEOM_BOX,
         size=[0.013, 0.0055, 0.0005],
         pos=[-0.0535, 0.0, 0.0424],
-        rgba=[0.10, 0.94, 0.18, 1.0],
+        rgba=[0.62, 0.46, 0.18, 1.0],
         mass=1e-5,
     )
     handle_sticker.contype = 4

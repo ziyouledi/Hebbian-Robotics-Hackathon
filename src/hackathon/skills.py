@@ -357,7 +357,7 @@ class HackathonRobotTools(RobotTools):
 
             s_box = None if (step_idx == 0 and initial_scan_xy is not None) else (75, 50, 565, 390)
             det = detect_color_sticker(
-                frame, color=color, min_area_px=15.0, search_box=s_box, prefer_near=(u_ref, v_ref)
+                frame, color=color, min_area_px=15.0, search_box=s_box
             )
             if det is None:
                 return (cur_gx, cur_gy, matched)
@@ -443,9 +443,9 @@ class HackathonRobotTools(RobotTools):
                 back_mm = float(grasp_spec.get("approach_back_mm", 45.0))
                 slide_under_mm = float(grasp_spec.get("slide_under_mm", 4.3))
 
-                # 2) Eye-in-Hand wrist-camera centering on the neon-green handle sticker!
+                # 2) Eye-in-Hand wrist-camera centering on the orange handle sticker!
                 gx, gy, servo_ok = await self._visual_servo_vertical_wrist(
-                    nom_gx, nom_gy, gz, color="green"
+                    nom_gx, nom_gy, gz, color="orange"
                 )
 
                 rad_dx = max(10.0, gx - 38.8)
