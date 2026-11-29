@@ -86,3 +86,4 @@
 | calib_bag_190322 | 2026-11-29 19:03:22 | absolute | gemini [478.1, 422.6] hsv None ref None | dpx None dmm [22.7, -74.2] -> APPLY --shift-xy=22.7,-74.2 (ok) | |
 | calib_clear_190343 | 2026-11-29 19:03:43 | calib | gemini [995.8, 271.8] hsv None ref [545.3, 384.1] | dpx None dmm [-191.5, -209.9] -> ABORT  (clear cup moved 284.2 > 60.0 mm) | |
 | calib_bag_190351 | 2026-11-29 19:03:51 | absolute | gemini [478.1, 424.1] hsv None ref None | dpx None dmm [22.2, -73.4] -> APPLY --shift-xy=22.2,-73.4 (ok) | |
+| calib_clear_190425 | 2026-11-29 19:04:25 | calib | gemini [481.3, 421.9] hsv None ref [545.3, 384.1] | dpx None dmm [17.8, 38.4] -> APPLY --clear-shift=52.4,45.8 (ok) | |

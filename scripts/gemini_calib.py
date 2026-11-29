@@ -48,7 +48,8 @@ TARGETS = {
         "white_rack": "the centre of the white rack / stand that holds the coffee bag"}),
     # clear cup on the pink plate: bag DROP + cup POUR poses follow it (relative to the proven-scene reference)
     "clear": dict(pose="bag_drop", label="cup_opening", objects={
-        "cup_opening": "the centre of the opening of the clear transparent plastic cup"}),
+        "cup_opening": "the centre of the opening of the clear transparent plastic cup that stands ON THE PINK PLATE "
+                       "(NOT the measuring jug with a handle, NOT any other cup)"}),
 }
 CLEAR_Z, CLEAR_MAX_MM = 80.0, 60.0
 
@@ -336,11 +337,11 @@ def main(argv=None):
                     print(f"WARN clear: Gemini shift {np.round(dmm, 1)} vs pink plate shift {np.round(pd, 1)} differ > {PLATE_AGREE_MM} mm")
             else:
                 rec["plate_check"] = "no plate"
-            if not m["agree"] and rec.get("plate_shift_mm") is not None:
+            if rec.get("plate_shift_mm") is not None and (not m["agree"] or rec.get("plate_check") == "WARN"):
                 # B13/A24: with the bag in the clear cup one Gemini call jumped 450 px -> deterministic plate centroid
                 dmm = np.asarray(rec["plate_shift_mm"], float)
                 dec, why = clear_decide(dmm, True, a.apply_max_mm)
-                why = f"Gemini calls disagree -> pink plate centroid shift; {why}"
+                why = f"Gemini {'calls disagree' if not m['agree'] else 'disagrees with the plate'} -> pink plate centroid shift; {why}"
                 rec["source"] = "plate"
             tot = clear_total_shift(ref, dmm) if dec in ("APPLY", "INPLACE") else np.zeros(2)
             if dec == "INPLACE":
