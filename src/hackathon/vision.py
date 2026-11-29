@@ -61,10 +61,13 @@ def detect_color_sticker(
     *,
     min_area_px: float = 20.0,
     search_box: tuple[int, int, int, int] | None = None,
+    prefer_near: tuple[float, float] | None = None,
 ) -> StickerDetection | None:
     """Detect a matte neon-green or neon-magenta sticker in <1ms using HSV + image moments.
 
     `search_box` is optional `(x1, y1, x2, y2)` in pixel coordinates.
+    `prefer_near` is an optional `(u, v)` pixel: among blobs of at least `min_area_px`, take the one
+    closest to it instead of the largest (several objects share the green sticker color).
     """
     if frame_bgr is None or frame_bgr.size == 0:
         return None
@@ -95,14 +98,26 @@ def detect_color_sticker(
     if not contours:
         return None
 
-    best = max(contours, key=cv2.contourArea)
+    if prefer_near is None:
+        best = max(contours, key=cv2.contourArea)
+        if float(cv2.contourArea(best)) < min_area_px:
+            return None
+        m = cv2.moments(best)
+        if m["m00"] <= 1e-5:
+            return None
+    else:
+        candidates = []
+        for c in contours:
+            mc = cv2.moments(c)
+            if cv2.contourArea(c) < min_area_px or mc["m00"] <= 1e-5:
+                continue
+            du = x1 + mc["m10"] / mc["m00"] - prefer_near[0]
+            dv = y1 + mc["m01"] / mc["m00"] - prefer_near[1]
+            candidates.append((du * du + dv * dv, c, mc))
+        if not candidates:
+            return None
+        _, best, m = min(candidates, key=lambda t: t[0])
     area = float(cv2.contourArea(best))
-    if area < min_area_px:
-        return None
-
-    m = cv2.moments(best)
-    if m["m00"] <= 1e-5:
-        return None
     cx = x1 + float(m["m10"] / m["m00"])
     cy = y1 + float(m["m01"] / m["m00"])
 
