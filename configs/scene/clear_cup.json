@@ -1,0 +1,13 @@
+{
+  "_doc": "Clear plastic cup on the pink plate: a perception-only scene object for skills.locate (Gemini pointing). Numbers copied from configs/objects/coffee_bag.json drop/locate (scripts/grasp_bag.py locate_cup_gemini).",
+  "kind": "gemini_point",
+  "labels": ["cup_opening", "pink_plate"],
+  "point_label": "cup_opening",
+  "anchor_label": "pink_plate",
+  "fallback_xy_mm": [274.0, -21.0],
+  "point_z_mm": 87.0,
+  "anchor_z_mm": 12.0,
+  "marker_plane_z_mm": 120.0,
+  "max_point_to_anchor_mm": 45.0,
+  "max_from_config_mm": 60.0
+}

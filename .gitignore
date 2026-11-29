@@ -33,3 +33,9 @@ model_inputs/
 
 # OS
 .DS_Store
+
+# Camera snapshots / self-test captures
+motions/truth/**/*.jpg
+motions/truth/**/*.png
+motions/truth/_selftest_*/
+.livekit.env

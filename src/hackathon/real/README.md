@@ -65,6 +65,56 @@ move, and near the object the commanded z is held constant (no press-down).
    Check `/tmp/rua-agent/jug/0/ov_*.jpg`. The cyan cross is the target. Only then use `dry_run=False` with
    `until="pre"`, and finally `until="all"`.
 
+## Skills and tasks (compose, do not fork scripts)
+
+`skills.py` has small primitives that share one `Ctx`: rig, arm backend, overview, log/run dir, dry run, and
+`holding` (the held object and its grasp/held poses). The primitives are `preflight`, `locate`, `goto_ready`,
+`grasp` (dispatches on the profile: `side_handle` or `top_pinch`), `lift`, `carry_to`, `pour`, `place`, `drop`,
+`release` and `retreat`. Each one:
+
+- previews its key poses (`hebbian-rua preview-pose`, which is read-only, so it also runs in dry run);
+- records every command in `Ctx.commands` and `log.txt`;
+- raises `SkillAbort(skill, reason, instruction, arm_state)` after leaving the arm safe.
+
+While the arm holds an object, an abort means it keeps holding: no blind release.
+
+A task is a JSON file in `tasks/` (YAML also works if PyYAML is installed). It has `params` and a list of
+`steps` (`id`, `skill`, `args`). Args can reference other values:
+
+- `$param:KEY` is a task param. Override it with `--set KEY=VAL`.
+- `$locate:OBJ` is live perception. It runs `locate(OBJ)` and overrides the config.
+- `$grasp_xy` is where the held object was picked up.
+- `$dest:NAME` is the held profile's `place.destinations[NAME]`.
+
+```bash
+.venv/bin/python scripts/run_task.py cup_to_macbook --offline           # fake arm + synthetic overview
+.venv/bin/python scripts/run_task.py bag_into_cup --dry-run             # real reads, no motion
+.venv/bin/python scripts/run_task.py pour_black_cup --until grasp --set pour_z=150
+.venv/bin/python scripts/run_task.py cup_to_macbook --from place --state /tmp/rua-agent/tasks/<run>/state.json
+```
+
+Output goes to `/tmp/rua-agent/tasks/<task>_<run>/`: `log.txt`, `result.json` (steps and commands) and
+`state.json` (used by `--from`).
+
+**Add a new task**: copy `tasks/cup_to_macbook.json` and change the steps. Put any number a human may want to tune
+under `params`. Start with a `preflight` step, so a bad scene aborts before anything moves and gives a human
+instruction (for example "rotate the cup so the handle points at the arm"). Run it with `--offline`, then
+`--dry-run`, then live with `--until <first step>`. No script edits are needed.
+
+**Add a new object**:
+
+- **Graspable object**: add `configs/objects/<name>.json`, following the section above. Set
+  `"grasp_type": "side_handle"` or `"top_pinch"`. If unset, the type is inferred: `grasp_pose.approach` means
+  `top_pinch` and `target_hsv` means `side_handle`.
+  - `side_handle` uses the GraspRun fields plus `place` (`carry_z_min`, `release_z_expected`, `z_step`,
+    `start_above_mm`, `lower_speed`, `destinations`).
+  - `top_pinch` uses `grasp_pose`, `hover_dz_mm`, `sag_ff_mm`, `descend`, `lift_poses`, `drop`, `ready_pose`
+    and `return_waypoints` (see `coffee_bag.json`).
+- **Perception-only object** (a drop or pour target): add `configs/scene/<name>.json` with
+  `"kind": "gemini_point"` (see `clear_cup.json`). It needs the labels, the point and anchor heights, gates and a
+  `fallback_xy_mm`.
+- **New grasp style**: add `_grasp_<type>` in `skills.py` and a branch in `grasp()`.
+
 ## Recalibrating the overview after a bump
 
 `BumpDetector` aborts with "overview camera moved?" when the marker error jumps. Re-fit the homography.

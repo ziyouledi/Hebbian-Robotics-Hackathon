@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Wrapper: grab frames from LiveKit video tracks with the livekit SDK (no change to the project venv).
+exec uv run --no-project --python 3.12 --with 'livekit>=1.0' --with 'livekit-api>=1.0' --with pillow \
+  python "$(dirname "$0")/livekit_grab.py" "$@"

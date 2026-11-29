@@ -5,9 +5,12 @@ from livekit import rtc, api
 ROOM, WHO = "station-d57093ff42f6", "overview-2"
 RUA = os.path.expanduser("~/tools/rua-0.1.11"); OUT = "/tmp/rua-agent/ovcal"; os.makedirs(OUT, exist_ok=True)
 PTS = [(300, 15), (300, 55), (280, 55), (280, 15), (262, 15), (262, 55), (280, 35)]
+if os.environ.get("OVCAL_PTS"):   # "x,y;x,y;..." (e.g. after props/camera moved)
+    PTS = [tuple(float(v) for v in q.split(",")) for q in os.environ["OVCAL_PTS"].split(";")]
+ROI = [int(v) for v in os.environ.get("OVCAL_ROI", "450,950,300,660").split(",")]   # u0,u1,v0,v1
 Z = float(sys.argv[1]) if len(sys.argv) > 1 else 105.0
 YAW = sys.argv[2] if len(sys.argv) > 2 else "0"
-TAG = f"z{int(Z)}_yaw{YAW}"
+TAG = f"z{int(Z)}_yaw{YAW}" + os.environ.get("OVCAL_SUFFIX", "")
 latest = {}
 def H(*a):
     print("$ hebbian-rua " + " ".join(a), flush=True)
@@ -18,7 +21,7 @@ def marker(im, lo, hi):
     hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV)
     m = cv2.morphologyEx(cv2.inRange(hsv, np.array(lo), np.array(hi)), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     n, _, s, c = cv2.connectedComponentsWithStats(m)
-    c_ = [i for i in range(1, n) if s[i, 4] >= 60 and 450 < c[i][0] < 950 and 300 < c[i][1] < 660]
+    c_ = [i for i in range(1, n) if s[i, 4] >= 60 and ROI[0] < c[i][0] < ROI[1] and ROI[2] < c[i][1] < ROI[3]]
     if not c_: return None
     i = max(c_, key=lambda k: s[k, 4]); return [float(c[i][0]), float(c[i][1]), int(s[i, 4])]
 async def main():

@@ -1,0 +1,16 @@
+{
+  "name": "bag_into_cup",
+  "description": "Pinch the coffee drip bag from the rack (tilted top-down), lift in tilted steps, drop it into the clear cup (Gemini locate, config fallback), return to the ready pose (live: /tmp/rua-agent/bag/run_1).",
+  "params": {
+    "cup_xy": "$locate:clear_cup"
+  },
+  "steps": [
+    {"id": "preflight", "skill": "preflight", "args": {"obj": "coffee_bag"}},
+    {"id": "locate_cup", "skill": "locate", "args": {"obj": "clear_cup"}},
+    {"id": "grasp", "skill": "grasp", "args": {"obj": "coffee_bag"}},
+    {"id": "lift", "skill": "lift"},
+    {"id": "drop", "skill": "drop", "args": {"at_xy": "$param:cup_xy"}},
+    {"id": "ready", "skill": "goto_ready", "args": {"name": "coffee_bag", "via_waypoints": true}}
+  ],
+  "offline": {"start_mm": [290.7, 113.1, 140.6], "opening": 0.6, "feature_px": null}
+}

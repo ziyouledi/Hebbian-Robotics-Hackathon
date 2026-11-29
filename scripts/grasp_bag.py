@@ -121,12 +121,125 @@ def bag_between_jaws(im, roi):
     return int(m.sum() + dark_blue.sum())
 
 
+def load_env(*files):
+    """KEY=VALUE files -> os.environ (values never printed)."""
+    import os
+    for f in files:
+        fp = ROOT / f
+        if not fp.exists():
+            continue
+        for line in fp.read_text().splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def px_to_xy(uv, z_mm, C):
+    """Overview px -> tool XY with the rolled homography + the parallax model at height z_mm."""
+    rig = json.loads((ROOT / "configs/rig.json").read_text())
+    Hm = np.array(json.loads((ROOT / rig["homography"]).read_text())["H_tool_to_px"], np.float64)
+    kz = rig["parallax_kz_px_per_mm"]
+    zm = C["locate"]["marker_plane_z_mm"]
+    q = np.array([[[uv[0] + kz[0] * (zm - z_mm), uv[1] + kz[1] * (zm - z_mm)]]], np.float64)
+    return cv2.perspectiveTransform(q, np.linalg.inv(Hm))[0, 0].tolist()
+
+
+def locate_cup_gemini(C):
+    """One fresh overview frame -> Gemini points (cup opening + pink plate) -> robot XY, with sanity gates.
+    Returns (xy, info). Falls back to the config XY (with a WARNING) if any gate fails."""
+    import os
+    L, D = C["locate"], C["drop"]
+    fallback = list(D["cup_rim_xy_mm"])
+    info = {"fallback_xy": fallback}
+    load_env(".env", ".livekit.env")
+    img = OUT / "ov_locate.jpg"
+    p = subprocess.run(["uv", "run", "-q", "--with", "livekit", "--with", "livekit-api", "--with", "opencv-python-headless",
+                        "--with", "numpy", "python", "-I", str(ROOT / "scripts/lk_overview_grab.py"),
+                        "station-d57093ff42f6", "overview-2", str(img)], capture_output=True, text=True, timeout=60)
+    im = cv2.imread(str(img))
+    if im is None:
+        log("WARNING: no overview frame; using config cup XY")
+        return fallback, info
+    h, w = im.shape[:2]
+    from google import genai
+    from google.genai import types
+    prompt = ("Point to (1) the centre of the OPENING of the clear transparent plastic cup standing on the pink plate, "
+              "and (2) the centre of the pink plate. Answer ONLY with JSON: "
+              '[{"point": [y, x], "label": "cup_opening"}, {"point": [y, x], "label": "pink_plate"}] '
+              "with y, x normalised to 0-1000.")
+    t0 = time.time()
+    try:
+        client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
+        r = client.models.generate_content(
+            model=os.environ.get("GEMINI_MODEL") or L["model"],
+            contents=[types.Part.from_bytes(data=cv2.imencode(".jpg", im)[1].tobytes(), mime_type="image/jpeg"), prompt],
+            config=types.GenerateContentConfig(temperature=L["temperature"], response_mime_type="application/json"))
+        pts = json.loads(r.text)
+    except Exception as e:  # noqa: BLE001
+        log(f"WARNING: Gemini call failed ({type(e).__name__}); using config cup XY")
+        return fallback, info
+    info["latency_s"] = round(time.time() - t0, 2)
+    by = {q.get("label"): [q["point"][1] / 1000 * w, q["point"][0] / 1000 * h] for q in pts if "point" in q}
+    info["raw"] = pts
+    if "cup_opening" not in by:
+        log("WARNING: Gemini gave no cup point; using config cup XY")
+        return fallback, info
+    cup_px, plate_px = by["cup_opening"], by.get("pink_plate")
+    cup_xy = px_to_xy(cup_px, D["cup_rim_z_mm"], C)
+    plate_xy = px_to_xy(plate_px, L["plate_z_mm"], C) if plate_px else None
+    info.update(cup_px=cup_px, plate_px=plate_px, cup_xy=cup_xy, plate_xy=plate_xy)
+    log(f"Gemini ({info['latency_s']} s): cup px {fmt2(cup_px)} -> {fmt2(cup_xy)} mm @z{D['cup_rim_z_mm']}; "
+        f"plate px {fmt2(plate_px)} -> {fmt2(plate_xy)} mm @z{L['plate_z_mm']}")
+    # annotated frame
+    a = im.copy()
+    for nm, uv, col in (("cup", cup_px, (0, 0, 255)), ("plate", plate_px, (255, 0, 0))):
+        if uv:
+            cv2.drawMarker(a, (int(uv[0]), int(uv[1])), col, cv2.MARKER_CROSS, 30, 3)
+    cv2.putText(a, f"GEMINI cup at ({cup_xy[0]:.0f}, {cup_xy[1]:.0f}) mm", (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (0, 0, 255), 3)
+    cv2.imwrite(str(OUT / "ov_gemini.jpg"), a)
+    # gates
+    reasons = []
+    if plate_xy is None or math.dist(cup_xy, plate_xy) > L["max_cup_to_plate_mm"]:
+        reasons.append(f"cup-plate {None if plate_xy is None else round(math.dist(cup_xy, plate_xy))} mm")
+    if math.dist(cup_xy, fallback) > L["max_from_config_mm"]:
+        reasons.append(f"{math.dist(cup_xy, fallback):.0f} mm from config")
+    t = math.radians(D["tilt_deg"])
+    azc = math.degrees(math.atan2(cup_xy[1] - PAN_AXIS[1], cup_xy[0] - PAN_AXIS[0]))
+    off = D.get("bag_offset_mm", D["bag_hang_mm"] * math.sin(t))
+    tx, ty = cup_xy[0] - off * math.cos(math.radians(azc)), cup_xy[1] - off * math.sin(math.radians(azc))
+    zt = D["cup_rim_z_mm"] + D["bag_hang_mm"] * math.cos(t) + D["above_rim_mm"] + 8.0
+    pv = subprocess.run(["uvx", "--from", "hebbian-rua==0.1.11", "hebbian-rua", "preview-pose", "arm", "--position-mm",
+                         f"{tx:.1f},{ty:.1f},{zt:.1f}", "--approach", ",".join(f"{v:.4f}" for v in approach_vec(D["tilt_deg"], azc)),
+                         "--jaw-yaw-degrees", str(C["grasp_pose"]["jaw_yaw_deg"])], cwd=RUA, capture_output=True, text=True)
+    try:
+        ok = json.loads(pv.stdout)["outcome"]["pose"]["position_error_mm"] < 3.0
+    except Exception:  # noqa: BLE001
+        ok = False
+    info["drop_preview_ok"] = ok
+    if not ok:
+        reasons.append("drop pose not reachable (preview)")
+    if reasons:
+        log(f"WARNING: Gemini cup point rejected ({'; '.join(reasons)}); using config {fallback}")
+        info["used"] = "config"
+        return fallback, info
+    info["used"] = "gemini"
+    log(f"GEMINI cup at ({cup_xy[0]:.0f}, {cup_xy[1]:.0f}) mm")
+    return cup_xy, info
+
+
+def fmt2(v):
+    return None if v is None else f"({v[0]:.1f}, {v[1]:.1f})"
+
+
 def main():
     global DRY, OUT
     ap = argparse.ArgumentParser()
     ap.add_argument("--object", default="configs/objects/coffee_bag.json")
     ap.add_argument("--run", default=time.strftime("%H%M%S"))
-    ap.add_argument("--until", choices=["grasp", "lift", "all"], default="grasp")
+    ap.add_argument("--until", choices=["locate", "grasp", "lift", "all"], default="grasp")
+    ap.add_argument("--locate-cup", choices=["gemini", "config"], default=None,
+                    help="drop target source (default: gemini for --until all/locate, else config)")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--drop-xy", default=None, help="cup rim centre X,Y (mm); overrides config")
     ap.add_argument("--no-wrist-gate", action="store_true")
@@ -146,6 +259,24 @@ def main():
     st = state()
     if st["mode"] != "holding" or st["interlocks"]:
         raise SystemExit(f"arm not holding / interlocks: {st['mode']} {st['interlocks']}")
+    if a.until == "all" and "ready_pose" in C:
+        rp = C["ready_pose"]["measured_mm"]
+        cur0 = st["tool"]["position_mm"]
+        if math.dist(cur0, rp) > 25.0 and not DRY:
+            raise SystemExit(f"not at the ready pose {rp} (now {cur0}); move there first (no blind branch flips)")
+    t_start = time.time()
+    cup_xy = None
+    loc_mode = a.locate_cup or ("gemini" if a.until in ("all", "locate") else "config")
+    if a.drop_xy:
+        cup_xy = [float(v) for v in a.drop_xy.split(",")]
+    elif loc_mode == "gemini" and a.until in ("all", "locate"):
+        cup_xy, info = locate_cup_gemini(C)
+        res["locate"] = info
+    if a.until == "locate":
+        res["result"] = f"LOCATED {cup_xy}"
+        (OUT / "result.json").write_text(json.dumps(res, indent=1, default=str))
+        log(f"until=locate: cup target {cup_xy} (no motion)")
+        return
     log(f"start tool {st['tool']['position_mm']} opening {st['gripper_opening']:.3f}; truth {G['tool_mm']} tilt {tilt0:.1f} az {az:.1f} yaw {yaw}")
     phase = "open"
     try:
@@ -227,7 +358,7 @@ def main():
         # ---- carry + drop
         phase = "drop"
         D = C["drop"]
-        dx, dy = [float(v) for v in a.drop_xy.split(",")] if a.drop_xy else D["cup_rim_xy_mm"]
+        dx, dy = cup_xy if cup_xy else D["cup_rim_xy_mm"]
         azc = math.degrees(math.atan2(dy - PAN_AXIS[1], dx - PAN_AXIS[0]))
         appr = approach_vec(D["tilt_deg"], azc)
         zcarry = D["carry_z_mm"]
@@ -250,11 +381,25 @@ def main():
         got = move([dx, dy, zdrop + ff[2] + 13.0], appr, yaw, 6)
         res["dropped_at"] = got
         log("DROPPED; rose 13 mm (wrist limit above)")
+
+        # ---- back to the ready pose (same elbow branch, previewed waypoints)
+        phase = "return"
+        for W in C.get("return_waypoints", []) + ([dict(C["ready_pose"])] if "ready_pose" in C else []):
+            got = move(W["tool_mm"], approach_vec(W["tilt_deg"], W["az_deg"]), yaw, 12)
+        res["ready_again"] = got
+        time.sleep(C.get("final_pause_s", 2.0))
+        res["result"] = "BAG_IN_CUP"
     except Abort as e:
         res["abort"] = f"{phase}: {e}"
         log(f"ABORT at {phase}: {e} (arm holds where it is)")
     finally:
         (OUT / "result.json").write_text(json.dumps(res, indent=1, default=str))
+        cl = res.get("close", {})
+        log("=" * 70)
+        log(f"SUMMARY: {res.get('result', 'ABORT ' + res.get('abort', '') if res.get('abort') else 'stopped at --until ' + a.until)}"
+            f" | grasp z {res.get('grasp_measured', ['?'] * 3)[2]} | close {cl.get('kind')} {cl.get('opening')}"
+            f" | dropped at {res.get('dropped_at')} | {time.time() - t_start if 't_start' in dir() else 0:.0f} s")
+        log("=" * 70)
         log(f"result: {OUT}/result.json")
 
 

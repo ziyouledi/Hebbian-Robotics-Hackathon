@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Wrapper: run the LiveKit arm bridge with the livekit SDK (no change to the project venv).
+exec uv run --no-project --python 3.12 --with 'livekit>=1.0' --with 'livekit-api>=1.0' \
+  python "$(dirname "$0")/livekit_bridge.py" "$@"

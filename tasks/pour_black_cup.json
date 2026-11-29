@@ -1,0 +1,23 @@
+{
+  "name": "pour_black_cup",
+  "description": "Grasp the black cup by its handle, carry it over the clear cup, pour gesture (jaw roll), carry back and set it down where it was (stepped descent). UNPROVEN live: pour_xy/pour_z/back_mm are estimates (no successful pour log).",
+  "params": {
+    "expect_xy": [350, 40],
+    "pour_xy": "$locate:clear_cup",
+    "pour_z": 160.0,
+    "pour_back_mm": 30.0,
+    "pour_yaws": [137, 182],
+    "pour_speed": 10.0,
+    "pour_hold_s": 2.0
+  },
+  "steps": [
+    {"id": "preflight", "skill": "preflight", "args": {"obj": "cup_handle", "expect_xy": "$param:expect_xy", "max_handle_angle_deg": 10}},
+    {"id": "locate_cup", "skill": "locate", "args": {"obj": "clear_cup"}},
+    {"id": "grasp", "skill": "grasp", "args": {"obj": "cup_handle", "expect_xy": "$param:expect_xy"}},
+    {"id": "pour", "skill": "pour", "args": {"at_xy": "$param:pour_xy", "z": "$param:pour_z", "yaws": "$param:pour_yaws",
+                                             "speed": "$param:pour_speed", "hold_s": "$param:pour_hold_s", "back_mm": "$param:pour_back_mm"}},
+    {"id": "put_back", "skill": "place", "args": {"xy": "$grasp_xy", "stepped": true}},
+    {"id": "retreat", "skill": "retreat"}
+  ],
+  "offline": {"start_mm": [308.7, 28.2, 115.3], "opening": 0.5, "feature_px": [582.4, 495.8]}
+}

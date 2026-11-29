@@ -32,6 +32,12 @@ def fmt(v: Sequence[float]) -> str:
     return "(" + ", ".join(f"{x:.1f}" for x in v) + ")"
 
 
+def fmt_approach(a: Sequence[float]) -> str:
+    """CLI approach string as the scripts print it: radial -> 'ux,uy,0'; tilted -> all three at .4f."""
+    z = a[2] if len(a) > 2 else 0.0
+    return f"{a[0]:.4f},{a[1]:.4f}," + ("0" if z == 0 else f"{z:.4f}")
+
+
 # ---------------------------------------------------------------- safety box
 @dataclass(frozen=True)
 class SafetyBox:
@@ -133,7 +139,7 @@ class ArmBackend(Protocol):
     def check_health(self, tag: str) -> dict: ...
 
 
-READ_VERBS = {"state", "camera"}
+READ_VERBS = {"state", "camera", "preview-pose"}   # preview-pose is read-only (IK only)
 
 
 class Rua:
@@ -197,6 +203,12 @@ class Rua:
         d = self._run("camera", "snapshot", camera, "--out", str(out), quiet=True)
         return Path(out) if d.get("_exit", 0) == 0 else None
 
+    def preview_pose(self, pos_mm, approach, yaw_deg) -> dict:
+        """Read-only IK preview (`hebbian-rua preview-pose`). Runs even in dry_run. Returns the CLI JSON."""
+        return self._run("preview-pose", self.rig.arm, "--position-mm", ",".join(f"{v:.1f}" for v in pos_mm),
+                         "--approach", fmt_approach(approach),
+                         "--jaw-yaw-degrees", f"{yaw_deg:g}")
+
     # -- motion
     def _rev(self) -> list[str]:
         return ["--expected-revision", self.rig.expected_revision] if self.rig.expected_revision else []
@@ -204,7 +216,7 @@ class Rua:
     def move_pose(self, pos_mm, approach, yaw_deg, speed_dps) -> list[float]:
         # The safety box is stage-specific (place goes lower than grasp), so the caller (motion.py) checks it.
         d = self._run("move-pose", self.rig.arm, "--position-mm", ",".join(f"{v:.1f}" for v in pos_mm),
-                      "--approach", f"{approach[0]:.4f},{approach[1]:.4f},{approach[2] if len(approach) > 2 else 0:g}",
+                      "--approach", fmt_approach(approach),
                       "--jaw-yaw-degrees", f"{yaw_deg:g}", "--speed-degrees-per-second", f"{speed_dps:g}", *self._rev())
         if d.get("_dry"):
             self._dry_pose = list(pos_mm)

@@ -282,6 +282,27 @@ def blob(im, lo, hi, min_area, largest=True, near=None):
     return [float(c[i][0]), float(c[i][1]), int(s[i, 4]), [int(v) for v in s[i, :4]]]
 
 
+def strip_far_end(im, geo, ref_xy, n=None):
+    """Tool-XY of the strip's FAR end (cup side, radially outward). The gripper advances from the base side and
+    occludes the near end first, so the far end stays visible: use it to detect the cup being pushed."""
+    hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV)
+    m = cv2.morphologyEx(cv2.inRange(hsv, np.array(GREEN[0]), np.array(GREEN[1])), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    p0 = np.array(geo.px(ref_xy))
+    ur = radial(ref_xy)
+    d = np.array(geo.px([ref_xy[0] + 10 * ur[0], ref_xy[1] + 10 * ur[1]])) - p0
+    d /= np.linalg.norm(d)
+    ys, xs = np.nonzero(m)
+    keep = np.hypot(xs - p0[0], ys - p0[1]) < 120
+    if keep.sum() < 150:
+        return None
+    pts = np.c_[xs[keep], ys[keep]].astype(float)
+    pr = (pts - p0) @ d
+    far = pts[pr >= pr.max() - 12.0]
+    if len(far) < 30:
+        return None
+    return geo.mm(far.mean(0).tolist())
+
+
 def med(dets):
     dets = [d for d in dets if d]
     if not dets:
@@ -301,6 +322,9 @@ class Geo:
         return cv2.perspectiveTransform(np.array([[uv[:2]]], np.float64), self.Hi)[0, 0].tolist()
 
 
+MARKER_ROI_PX = 60.0
+
+
 def zcomp(o, z):
     if o is None or z is None:
         return o
@@ -312,6 +336,12 @@ def ov_measure(ov: Overview, geo: Geo, tag: str, tool=None, target=None, strip_r
     oranges = [blob(im, *ORANGE, 60) for im in ims]
     greens = [blob(im, *GREEN, 150, near=strip_ref) for im in ims]
     o, g = med(oranges), med(greens)
+    if o and tool is not None:
+        pp = geo.px(tool)
+        if math.hypot(o[0] - pp[0], o[1] - pp[1]) > MARKER_ROI_PX:   # pour2: locked onto another orange blob
+            log(f"  [ov {tag}] orange blob at {fmt(o[:2])} is {math.hypot(o[0]-pp[0], o[1]-pp[1]):.0f} px from the "
+                f"predicted marker {fmt(pp)} (> {MARKER_ROI_PX}): marker treated as MISSING")
+            o = None
     im = ims[-1].copy()
     res = {"orange_px": o[:3] if o else None, "strip_px": g[:3] if g else None}
     if g:
@@ -528,6 +558,16 @@ def main() -> None:
     ap.add_argument("--place-to", default=None, help="tool X,Y (mm) to carry the cup to and set it down (e.g. MacBook box)")
     ap.add_argument("--dx", type=float, default=0.0, help="extra target offset (mm, world X)")
     ap.add_argument("--dy", type=float, default=0.0)
+    ap.add_argument("--frac-min", type=float, default=0.3, help="handle fraction gate low edge (lateral re-centre below)")
+    ap.add_argument("--lat-step", type=float, default=2.5, help="lateral re-centre step (mm)")
+    ap.add_argument("--max-open-drop", type=float, default=0.004, help="post-lift opening drop -> put back")
+    ap.add_argument("--strip-move-mm", type=float, default=3.0, help="abort the advance if the strip far end moves more")
+    ap.add_argument("--expect-xy", default="350,40", help="abort if the target is > 25 mm from here (scene check)")
+    ap.add_argument("--transit-z", type=float, default=None, help="first move straight to the standoff XY at this commanded z")
+    ap.add_argument("--pour-at", default=None, help="x,y,zcmd: after the lift carry the cup here, roll through --pour-yaws, back")
+    ap.add_argument("--pour-yaws", default="137,182")
+    ap.add_argument("--pour-speed", type=float, default=10.0)
+    ap.add_argument("--pour-hold", type=float, default=2.0)
     a = ap.parse_args()
     globals().update(Z_PRE=a.zpre)
     OUT = Path(f"/tmp/rua-agent/iter/{a.run}")
@@ -559,7 +599,8 @@ def main() -> None:
             T = [sxy[0] + DEMO_OFFSET[0] + a.dx, sxy[1] + DEMO_OFFSET[1] + a.dy]
         res["strip_px"], res["strip_mm"], res["target_xy"] = m0["strip_px"], sxy, T
         log(f"strip px {fmt(m0['strip_px'][:2])} -> {fmt(sxy)} mm; TARGET {fmt(T)} (demo clamp was 347.0, 40.8)")
-        if math.hypot(T[0] - 350.0, T[1] - 40.0) > 25 or T[0] > 384:
+        ex = [float(v) for v in a.expect_xy.split(",")]
+        if math.hypot(T[0] - ex[0], T[1] - ex[1]) > 25 or T[0] > 384:
             raise Abort("target > 25 mm from the demo clamp area: scene changed, check manually")
         ux, uy = radial(T)
         back = max(STANDOFF_BACK, (T[0] - 307.0) / ux)
@@ -572,6 +613,11 @@ def main() -> None:
         if st["gripper_opening"] < 0.45 or st["gripper_opening"] > 0.55:
             gripper(0.5)
         cur = st["tool"]["position_mm"]
+        if a.transit_z:
+            log(f"transit to standoff XY at cmd z {a.transit_z}")
+            move_pose([S[0], S[1], a.transit_z], speed=12, approach_at=T)
+            check_health("transit")
+            cur = state()["tool"]["position_mm"]
         if cur[2] < Z_STANDOFF - 3:
             R.go([cur[0], cur[1], Z_STANDOFF], speed=15, approach_at=T, tol_xy=5, lead=0, tries=1)
         got = R.go([S[0], S[1], Z_STANDOFF], speed=15, approach_at=T, tol_xy=1.5, tol_z=(-1.5, 2.0))
@@ -620,12 +666,33 @@ def main() -> None:
         phase = "advance"
         zc = Z_PRE + R.ff[2]   # constant commanded z from here on (settled at the standoff with a downward move)
         trend = [(got[0], *mc["d_ov_minus_enc_mm"])] if mc.get("d_ov_minus_enc_mm") else []
-        steps = max(4, int(math.ceil(math.hypot(T[0] - S[0], T[1] - S[1]) / 10.0)))
-        for k in range(1, steps + 1):
-            f = k / steps
+        L = math.hypot(T[0] - S[0], T[1] - S[1])
+        # slow final advance: 10 mm steps until the last 30 mm, then <= 5 mm steps; strip far-end watch each step
+        dists = []
+        dd = 0.0
+        while dd < L - 1e-6:
+            dd = min(L, dd + (10.0 if L - dd > 30.0 else 5.0))
+            dists.append(dd)
+        far_ref = [strip_far_end(im, geo, sxy) for im in ov.frames(3)]
+        far_ref = [e for e in far_ref if e]
+        far_ref = np.median(np.array(far_ref), 0).tolist() if far_ref else None
+        log(f"advance: {len(dists)} steps {[round(v) for v in dists]}; strip far-end ref {None if far_ref is None else fmt(far_ref)}")
+        res["far_ref"] = far_ref
+        for k, dd in enumerate(dists, 1):
+            f = dd / L
             p = [S[0] + f * (T[0] - S[0]), S[1] + f * (T[1] - S[1]), Z_PRE]
-            got, zc = go_flat(R, p, zc, Z_PRE - 2.0, speed=10, tries=2, tol_xy=2.0)
+            got, zc = go_flat(R, p, zc, Z_PRE - 2.0, speed=6 if L - dd < 30.0 else 10, tries=2, tol_xy=2.0)
             mk = ov_measure(ov, geo, f"2{k}_adv", tool=got, target=T, strip_ref=m0["strip_px"])
+            if far_ref is not None:
+                fe = [e for e in (strip_far_end(im, geo, sxy) for im in ov.frames(3)) if e]
+                if fe:
+                    fe = np.median(np.array(fe), 0).tolist()
+                    mv = math.hypot(fe[0] - far_ref[0], fe[1] - far_ref[1])
+                    log(f"     strip far-end {fmt(fe)} moved {mv:.1f} mm (limit {a.strip_move_mm})")
+                    if mv > a.strip_move_mm:
+                        raise Abort(f"strip moved {mv:.1f} mm during the advance: cup pushed, backing out")
+                else:
+                    log("     strip far-end not visible")
             if mk.get("d_ov_minus_enc_mm"):
                 trend.append((got[0], *mk["d_ov_minus_enc_mm"]))
             check_health(f"adv{k}")
@@ -666,7 +733,13 @@ def main() -> None:
             log(f"overview extrapolation bias at pre {fmt(bias)} (slope {px_[0]:+.3f},{py_[0]:+.3f} mm/mm) -> "
                 f"bias-corrected marker->target {resid:.1f} mm")
         res["pre_gate_resid_mm"] = resid
-        if mp.get("marker_to_target_mm") is None or mp["marker_to_target_mm"] > 8.0 or resid is None or resid > a.gate_mm:
+        marker_missing = mp.get("orange_px") is None
+        res["marker_missing_at_pre"] = marker_missing
+        if marker_missing:
+            if math.hypot(got[0] - T[0], got[1] - T[1]) > a.gate_mm:
+                raise Abort("pre gate (encoder-only, marker missing): encoder not at the target")
+            log("WARNING: overview marker not visible at pre: ENCODER-ONLY gate (wrist gates stay strict)")
+        elif mp.get("marker_to_target_mm") is None or mp["marker_to_target_mm"] > 8.0 or resid is None or resid > a.gate_mm:
             raise Abort("pre gate: overview marker not over the target")
         if cw is None or cw < a.cup_w_min * HOLD_CUP_W:
             raise Abort("wrist gate: cup too far (gripper short of the handle)")
@@ -676,14 +749,39 @@ def main() -> None:
         band, zstep = OBJ["wrist_centre_band"], OBJ["wrist_z_step_mm"]
         cmd = [Tp[0] + R.ff[0], Tp[1] + R.ff[1], zc]
         hp = handle_pos(wrist("38_centre_0"))
-        for k in range(4):
+        band = [max(band[0], a.frac_min), band[1]]
+        ur_t = radial(T)
+        left = [-ur_t[1], ur_t[0]]          # gripper's LEFT (right = (uy, -ux)); pour3: +5 mm right -> frac 0.23 -> 0.18
+        lat_sign, prev_frac = 1.0, None
+        for k in range(6):
             log(f"WRIST centre check {k}: z {got[2]:.1f} handle {hp}")
             if hp is not None and band[0] <= hp["frac"] <= band[1]:
                 break
             if hp is None:
                 raise Abort("wrist: handle not visible between the fingers")
             if hp["frac"] < band[0]:
-                raise Abort("handle too close to the fixed finger; NOT pressing down (no z-decreasing moves near the handle)")
+                # handle near the fixed finger: re-centre LATERALLY (no z change), learn the sign from the first step
+                if prev_frac is not None and hp["frac"] < prev_frac - 0.01:
+                    if lat_sign < 0:
+                        raise Abort("lateral re-centre: frac decreasing in both directions")
+                    lat_sign = -1.0
+                    log("  lateral step made frac WORSE: reversing direction")
+                step = a.lat_step * lat_sign * (2.0 if (lat_sign < 0 and prev_frac is not None and k > 0 and hp["frac"] < prev_frac) else 1.0)
+                prev_frac = hp["frac"]
+                cmd = [cmd[0] + step * left[0], cmd[1] + step * left[1], cmd[2]]
+                log(f"  frac {hp['frac']:.2f} < {band[0]}: lateral {step:+.1f} mm toward gripper-left -> cmd {fmt(cmd)}")
+                got = move_pose(cmd, speed=4)
+                check_health("recentre")
+                if far_ref is not None:
+                    fe = [e for e in (strip_far_end(im, geo, sxy) for im in ov.frames(3)) if e]
+                    if fe:
+                        fe = np.median(np.array(fe), 0).tolist()
+                        mv = math.hypot(fe[0] - far_ref[0], fe[1] - far_ref[1])
+                        log(f"     strip far-end moved {mv:.1f} mm")
+                        if mv > a.strip_move_mm:
+                            raise Abort(f"strip moved {mv:.1f} mm during the re-centre: backing out")
+                hp = handle_pos(wrist(f"38_centre_{k + 1}"))
+                continue
             dz = zstep   # handle near the moving finger -> raise the gripper
             cmd = [cmd[0], cmd[1], cmd[2] + dz]
             got = move_pose(cmd, speed=5)
@@ -705,7 +803,9 @@ def main() -> None:
                    gate={"marker_drift_pre_to_grasp_mm": gate_xy, "encoder_to_target_mm": enc_xy,
                          "wrist_handle_frac": hp["frac"], "pre_resid_mm": res.get("pre_gate_resid_mm")})
         log(f"GATE: drift {gate_xy} mm, encoder->target {enc_xy:.1f} mm, z {got[2]:.1f}, handle frac {hp['frac']:.2f}")
-        if gate_xy is None or gate_xy > OBJ["gate_drift_mm"] or enc_xy > a.gate_mm:
+        if gate_xy is None and res.get("marker_missing_at_pre") and enc_xy <= a.gate_mm:
+            log("WARNING: marker missing: drift gate skipped (encoder-only)")
+        elif gate_xy is None or gate_xy > OBJ["gate_drift_mm"] or enc_xy > a.gate_mm:
             res["result"] = "ABORT_GATE"
             raise Abort("pre-close gate failed: not closing")
         r0 = raw_state()
@@ -740,16 +840,69 @@ def main() -> None:
         w2 = wrist("60_lifted")
         ml = ov_measure(ov, geo, "60_lifted", tool=gl, target=T, strip_ref=m0["strip_px"])
         sim = wrist_similarity(w1, w2)
+        drop = o1 - o2
+        res["lift_opening_drop"] = drop
+        if drop > a.max_open_drop:
+            log(f"LIFT: opening dropped {drop:.4f} (> {a.max_open_drop}): handle slipping -> lower back and release")
+            phase = "putback"
+            move_pose(grasp_cmd, speed=4, approach_at=T)
+            gripper(OBJ["gripper_open"])
+            time.sleep(0.5)
+            res["result"] = "ABORT_SLIP_PUTBACK"
+            raise Abort("grip slipping after the lift: put back and released")
         ok = o2 > 0.02 and (gl[2] - got[2]) > 0.5 * OBJ["lift_mm"]
         res["lift"] = {"measured": gl, "dz": gl[2] - got[2], "opening": o2, "wrist_ncc": sim,
                        "efforts": rl.get("measured_joint_efforts")}
         res["result"] = "SUCCESS?" if ok else "FAIL_LIFT"
         log(f"LIFT: dz {gl[2]-got[2]:.1f} opening {o2:.3f} wrist NCC {sim} efforts {rl.get('measured_joint_efforts')} -> {res['result']}")
 
-        if a.place_to and res["result"] == "SUCCESS?":
+        held_cmd, held_meas = lift_cmd, gl
+        if a.pour_at and res["result"] == "SUCCESS?":
+            phase = "pour"
+            px, py, pz = [float(v) for v in a.pour_at.split(",")]
+            hi = [grasp_cmd[0], grasp_cmd[1], pz]
+            log("== POUR: raise")
+            g = move_pose(hi, speed=6)
+            r_ = 0.5 * (math.hypot(hi[0] - PAN_AXIS[0], hi[1] - PAN_AXIS[1]) + math.hypot(px - PAN_AXIS[0], py - PAN_AXIS[1]))
+            a1, a2 = math.atan2(hi[1] - PAN_AXIS[1], hi[0] - PAN_AXIS[0]), math.atan2(py - PAN_AXIS[1], px - PAN_AXIS[0])
+            mid = [PAN_AXIS[0] + r_ * math.cos(0.5 * (a1 + a2)), PAN_AXIS[1] + r_ * math.sin(0.5 * (a1 + a2))]
+            for wp in (mid, [px, py]):
+                g = move_pose([wp[0], wp[1], pz], speed=8)
+                check_health("pour-carry")
+                o = state()["gripper_opening"]
+                log(f"  carry {fmt(wp)} measured {fmt(g)} opening {o:.3f}")
+                if o < 0.02:
+                    raise Abort("cup slipped during carry")
+            res["pour_over"] = g
+            ov_measure(ov, geo, "70_over_cup", tool=g)
+            wrist("70_over_cup")
+            yaws = [float(v) for v in a.pour_yaws.split(",")]
+            for y in yaws:
+                log(f"  tilt: jaw yaw {y}")
+                g = move_pose([px, py, pz], speed=a.pour_speed, yaw=y)
+                check_health("pour-tilt")
+            ov_measure(ov, geo, "71_poured", tool=g)
+            wrist("71_poured")
+            time.sleep(a.pour_hold)
+            for y in list(reversed(yaws[:-1])) + [YAW]:
+                log(f"  untilt: jaw yaw {y}")
+                g = move_pose([px, py, pz], speed=a.pour_speed, yaw=y)
+                check_health("pour-untilt")
+            o = state()["gripper_opening"]
+            log(f"POUR done; opening {o:.3f}")
+            if o < 0.02:
+                raise Abort("cup lost after pour")
+            for wp in (mid, hi[:2]):
+                g = move_pose([wp[0], wp[1], pz], speed=8)
+                check_health("pour-return")
+            held_cmd, held_meas = hi, g
+            res["result"] = "POURED"
+            if not a.place_to:
+                a.place_to = f"{grasp_cmd[0]},{grasp_cmd[1]}"
+        if a.place_to and res["result"] in ("SUCCESS?", "POURED"):
             phase = "place"
             dxy = [float(v) for v in a.place_to.split(",")]
-            place_on_surface(ov, geo, lift_cmd, gl, dxy, OBJ, res)
+            place_on_surface(ov, geo, held_cmd, held_meas, dxy, OBJ, res)
             res["result"] = "PLACED"
             # return to the standoff at carry height, then let the RETREAT block finish
             move_pose([S[0], S[1], OBJ["place"]["carry_z_min"] + R.ff[2]], speed=10)
@@ -763,7 +916,7 @@ def main() -> None:
         res.setdefault("result", f"ABORT@{phase}")
         res["abort"] = str(e)
         log(f"ABORT at {phase}: {e}")
-        if phase in ("lift", "place"):
+        if phase in ("lift", "place", "pour"):
             log(f"arm left HOLDING (abort during {phase})")
             S = None
         elif phase in ("lower", "close", "advance") and S is not None:

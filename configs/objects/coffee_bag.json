@@ -162,5 +162,47 @@
     "tilt_deg": 30,
     "carry_speed": 8,
     "bag_offset_mm": 20.0
+  },
+  "ready_pose": {
+    "tool_mm": [
+      293.8,
+      116.8,
+      148.0
+    ],
+    "tilt_deg": 30,
+    "az_deg": 24.3,
+    "measured_mm": [
+      290.7,
+      113.1,
+      140.6
+    ],
+    "joints_deg": [
+      -24.0,
+      14.2,
+      -43.8,
+      92.4,
+      -1.7
+    ],
+    "note": "start/end of the recorded run; elbow-negative branch"
+  },
+  "return_waypoints": [
+    {
+      "tool_mm": [
+        275.0,
+        50.0,
+        170.0
+      ],
+      "tilt_deg": 30,
+      "az_deg": 10.2
+    }
+  ],
+  "final_pause_s": 2.0,
+  "locate": {
+    "model": "gemini-4-neon",
+    "temperature": 0.2,
+    "marker_plane_z_mm": 120.0,
+    "plate_z_mm": 12.0,
+    "max_cup_to_plate_mm": 45.0,
+    "max_from_config_mm": 60.0
   }
 }
