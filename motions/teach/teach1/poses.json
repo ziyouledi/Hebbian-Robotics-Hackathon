@@ -402,6 +402,55 @@
     "overview_raw": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/bag_grasp/overview_raw.jpg",
     "overview": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/bag_grasp/overview.jpg"
    }
+  },
+  {
+   "set": "teach1",
+   "pose": "bag_drop",
+   "time": "2026-11-29 16:01:30",
+   "note": "derived from run B1 (scripts/taught_bag.py + manual pre-drop move), NOT hand-taught; confirmed by the user ('release, no correction'); bag landed in the clear cup. Reached from the hold pose via tilt-50 at z cmd 175.",
+   "joint_names": [
+    "shoulder_pan",
+    "shoulder_lift",
+    "elbow_flex",
+    "wrist_flex",
+    "wrist_roll"
+   ],
+   "joints_deg": [
+    -2.0,
+    3.9,
+    -39.8,
+    95.9,
+    -46.4
+   ],
+   "joints_source": "preview of the commanded pose (measured joints not recorded)",
+   "tool": {
+    "position_mm": [
+     295.2,
+     12.5,
+     160.8
+    ],
+    "orientation": {
+     "approach": [
+      0.4997,
+      0.0181,
+      -0.866
+     ],
+     "degrees_from_down": 30.0,
+     "jaw_yaw_degrees": 133.15,
+     "jaw_yaw_reference": "world_x"
+    }
+   },
+   "commanded_mm": [
+    295.0,
+    9.3,
+    165.0
+   ],
+   "gripper_opening": 0.0698,
+   "mode": "holding",
+   "files": {
+    "wrist": "/tmp/rua-agent/taught/B1/wrist_predrop.jpg",
+    "overview": "/tmp/rua-agent/taught/B1/ov_predrop.jpg"
+   }
   }
  ]
 }

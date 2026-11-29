@@ -104,6 +104,22 @@ def gripper(x):
     return g
 
 
+def green_c(path):
+    """Green strip centroid in a wrist frame (px) or None."""
+    import cv2
+    import numpy as np
+    im = cv2.imread(str(path))
+    if im is None:
+        return None
+    m = cv2.inRange(cv2.cvtColor(im, cv2.COLOR_BGR2HSV), np.array((40, 60, 60)), np.array((86, 255, 255)))
+    m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    n, _, st_, c = cv2.connectedComponentsWithStats(m)
+    if n < 2:
+        return None
+    i = 1 + int(np.argmax(st_[1:, 4]))
+    return None if st_[i, 4] < 800 else [round(float(c[i][0]), 1), round(float(c[i][1]), 1)]
+
+
 def main():
     global DRY, LOGF
     ap = argparse.ArgumentParser()
@@ -113,6 +129,14 @@ def main():
     ap.add_argument("--stop-at-pre", action="store_true", help="stop at the grasp pose (open) after the wrist frame")
     ap.add_argument("--from-zc", type=float, default=None, help="commanded z at the grasp pose (from the --stop-at-pre run)")
     ap.add_argument("--from-xy", default=None, help="commanded grasp XY 'x,y' for --from-grasp")
+    ap.add_argument("--pour-ccw", type=float, default=0.0,
+                    help="pour at cup_on_plate instead of placing: rotate jaw yaw by this many deg (+ = CCW seen along the approach)")
+    ap.add_argument("--pour-speed", type=float, default=10.0)
+    ap.add_argument("--pour-hold", type=float, default=2.0)
+    ap.add_argument("--shift-right-mm", type=float, default=0.0)
+    ap.add_argument("--deeper-mm", type=float, default=0.0)
+    ap.add_argument("--lift-test", action="store_true", help="judge the grasp by a 10 mm test lift + wrist strip shift")
+    ap.add_argument("--max-strip-shift-px", type=float, default=60.0)
     ap.add_argument("--raise-mm", type=float, default=0.0, help="raise before closing (3 mm steps, upward only)")
     ap.add_argument("--poses", default="motions/teach/teach1/poses.json")
     ap.add_argument("--standoff-mm", type=float, default=45.0)
@@ -130,6 +154,13 @@ def main():
     g, og, jg = G["tool"]["position_mm"], G["tool"]["orientation"], G["joints_deg"]
     d, od = D["tool"]["position_mm"], D["tool"]["orientation"]
     ux, uy = g[0] - PAN[0], g[1] - PAN[1]; n = math.hypot(ux, uy); ux, uy = ux / n, uy / n
+    if a.shift_right_mm or a.deeper_mm:
+        rx, ry = uy, -ux                       # gripper's RIGHT facing the advance direction
+        g = [g[0] + a.deeper_mm * ux + a.shift_right_mm * rx, g[1] + a.deeper_mm * uy + a.shift_right_mm * ry, g[2]]
+        ux, uy = g[0] - PAN[0], g[1] - PAN[1]; n = math.hypot(ux, uy); ux, uy = ux / n, uy / n
+        az_ = og["approach"][2]; hz = math.sqrt(max(0.0, 1 - az_ * az_))
+        og = dict(og, approach=[hz * ux, hz * uy, az_])   # radial again at the shifted point (5-DOF arm)
+        log(f"shifted grasp target: right {a.shift_right_mm} mm, deeper {a.deeper_mm} mm -> {[round(v, 1) for v in g]}")
     S = [g[0] - a.standoff_mm * ux, g[1] - a.standoff_mm * uy, g[2]]
     res = {"run": a.run, "result": None}
     try:
@@ -146,6 +177,10 @@ def main():
         preview([d[0], d[1], a.raise_z + 10], od, "over")
         for k in range(0, int(a.descend_mm / 5) + 2):
             preview([d[0], d[1], d[2] - 5 * k], od, f"descend{k}")
+        if a.pour_ccw:
+            for k in range(1, int(math.ceil(abs(a.pour_ccw) / 30.0)) + 1):
+                kk = a.pour_ccw * k / math.ceil(abs(a.pour_ccw) / 30.0)
+                preview(d, dict(od, jaw_yaw_degrees=od["jaw_yaw_degrees"] + kk), f"pour{kk:+.0f}")
         back = [d[0] - 25 * (d[0] - PAN[0]) / math.hypot(d[0] - PAN[0], d[1]), d[1] - 25 * d[1] / math.hypot(d[0] - PAN[0], d[1]), d[2] + 10]
         preview(back, od, "back_off")
         if a.dry_run:
@@ -194,22 +229,40 @@ def main():
                 zc += dz
                 got = move([gx, gy, zc], og, 3, f"raise{k}")
             H("camera", "snapshot", "--out", str(out / "wrist_raised.jpg"), "wrist")
+        zc_grasp = zc
+        z_grasp_meas = got[2]
         # ---- close
         gc = gripper(0.0)
         time.sleep(0.5)
         o1 = opening()
         log(f"CLOSE: kind {gc.get('kind')} opening {o1:.4f}")
-        if gc.get("kind") != "stopped_short" or o1 < a.min_held_opening:
+        if a.lift_test:
+            H("camera", "snapshot", "--out", str(out / "wrist_closed.jpg"), "wrist")
+            c1 = green_c(out / "wrist_closed.jpg")
+            gt = move([gx, gy, zc + 10], og, 4, "test lift")
+            H("camera", "snapshot", "--out", str(out / "wrist_testlift.jpg"), "wrist")
+            c2 = green_c(out / "wrist_testlift.jpg")
+            sh = None if (c1 is None or c2 is None) else math.hypot(c2[0] - c1[0], c2[1] - c1[1])
+            log(f"LIFT TEST: strip in wrist {c1} -> {c2} (shift {sh} px), measured dz {gt[2] - got[2]:.1f}, opening {opening():.4f}")
+            res["lift_test_shift_px"] = sh
+            if sh is None or sh > a.max_strip_shift_px:
+                move([gx, gy, zc], og, 3, "lower back")
+                gripper(a.open)
+                move([S[0], S[1], zc], og, 6, "back out")
+                raise Abort(f"lift test: cup did not rise with the gripper (strip shift {sh} px); released, backed out")
+            got = move([gx, gy, zc], og, 3, "lower after test") if False else gt
+        elif gc.get("kind") != "stopped_short" or o1 < a.min_held_opening:
             gripper(a.open)
             move([S[0], S[1], zc], og, 6, "back out")
             raise Abort(f"close did not hold the handle (kind {gc.get('kind')}, opening {o1:.4f}); backed out")
         # ---- lift + slip check
         got0 = got
-        got = move([gx, gy, zc + 10], og, 5, "lift")
+        if not a.lift_test:
+            got = move([gx, gy, zc + 10], og, 5, "lift")
         time.sleep(1.0)
         o2 = opening()
         log(f"LIFT: dz {got[2] - got0[2]:.1f} opening {o1:.4f} -> {o2:.4f}")
-        if o1 - o2 > a.max_open_drop or o2 < a.min_held_opening:
+        if (not a.lift_test) and (o1 - o2 > a.max_open_drop or o2 < a.min_held_opening):
             move([gx, gy, zc], og, 4, "put back")
             gripper(a.open)
             move([S[0], S[1], zc], og, 6, "back out")
@@ -230,6 +283,59 @@ def main():
         o3 = opening(); log(f"over target: measured {got}, opening {o3:.4f}")
         if o3 < a.min_held_opening:
             raise Abort("cup lost during the carry")
+        if a.pour_ccw:
+            # ---- POUR at the taught pose (no descent). Sign (checked from preview quaternions, xyzw): increasing
+            # jaw_yaw_degrees = right-handed about -approach = COUNTER-CLOCKWISE seen looking ALONG the approach
+            # (from behind the gripper); the wrist_roll joint increases with it. CCW tips the cup top to the
+            # gripper's LEFT (+y when the approach is ~+x).
+            zp = d[2] + sag
+            got = T_move = move([d[0], d[1], zp], od, 5, "pour pose")
+            y0 = od["jaw_yaw_degrees"]
+            n_ = max(1, int(math.ceil(abs(a.pour_ccw) / 30.0)))
+            done = 0
+            for k in range(1, n_ + 1):
+                yk = y0 + a.pour_ccw * k / n_
+                got = move([d[0], d[1], zp], dict(od, jaw_yaw_degrees=yk), a.pour_speed, f"pour {yk - y0:+.0f}")
+                o = opening(); log(f"  pour step {k}: yaw {yk:.1f} opening {o:.4f}")
+                done = k
+                if k == 1:
+                    log(f"PHASE: first pour step done ({a.pour_ccw / n_:+.0f} deg CCW seen from behind the gripper); pausing 3 s")
+                    time.sleep(3.0)
+                if o < a.min_held_opening or o1 - o > a.max_open_drop:
+                    log("  slip during the pour -> rotating back")
+                    break
+            else:
+                H("camera", "snapshot", "--out", str(out / "wrist_pour.jpg"), "wrist")
+                time.sleep(a.pour_hold)
+            for k in range(done - 1, -1, -1):
+                yk = y0 + a.pour_ccw * k / n_
+                got = move([d[0], d[1], zp], dict(od, jaw_yaw_degrees=yk), a.pour_speed, f"unpour {yk - y0:+.0f}")
+            o = opening(); log(f"POUR done, opening {o:.4f}")
+            if o < a.min_held_opening:
+                raise Abort("cup lost during the pour")
+            # ---- carry back and put back at the grasp spot (stepped descent, release, back out)
+            got = move([d[0], d[1], max(a.raise_z, d[2]) + sag], od, 8, "up from pour")
+            got = move([gx, gy, a.raise_z + sag], og, 10, "back over grasp")
+            zt = zc_grasp
+            zcur = a.raise_z + sag
+            while zcur - 5.0 > zt + 15.0:
+                zcur -= 10.0
+                got = move([gx, gy, zcur], og, 6, "lower")
+            for k in range(10):          # down to the MEASURED grasp height (+1), floor 10 mm below the grasp cmd
+                prev = got
+                if got[2] <= z_grasp_meas + 1.0:
+                    break
+                zcur = max(zt - 10.0, zcur - min(5.0, got[2] - z_grasp_meas))
+                got = move([gx, gy, zcur], og, 4, f"putback{k}")
+                log(f"  put-back step {k}: cmd {zcur:.1f} measured {got[2]:.1f} (grasp measured {z_grasp_meas:.1f})")
+                if prev[2] - got[2] < 0.8 or zcur <= zt - 10.0:
+                    break
+            gripper(a.open)
+            time.sleep(0.5)
+            move([S[0], S[1], zcur], og, 6, "back out")
+            move([S[0], S[1], 150.0], og, 10, "retreat up")
+            res["result"] = "POURED_AND_RETURNED"
+            return
         # ---- stepped descent from the taught height
         zc = d[2] + sag
         got = move([d[0], d[1], zc], od, 5, "taught place")

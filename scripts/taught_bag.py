@@ -1,0 +1,161 @@
+"""Task B from the taught bag_grasp pose (motions/teach/teach1/poses.json), encoder-only.
+
+transit high -> hover (+30) -> measured-z step-down to the taught z -> close 0 (stopped_short check) ->
+stepped lift (taught orientation) -> HOLD pose (or --drop-pose taught name: carry and drop).
+
+  .venv/bin/python scripts/taught_bag.py --run B1 [--dry-run] [--hold 230,60,175]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import taught_cup_to_plate as T  # noqa: E402  (H/move/gripper/preview/state helpers)
+from taught_cup_to_plate import Abort, log  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def tilt_o(x, y, tilt_deg, yaw):
+    az = math.atan2(y - T.PAN[1], x - T.PAN[0]); t = math.radians(tilt_deg)
+    return {"approach": [math.sin(t) * math.cos(az), math.sin(t) * math.sin(az), -math.cos(t)], "jaw_yaw_degrees": yaw}
+
+
+def do_drop(T, out, dp, od, pre_d, hold, yaw, a, res):
+    """hold -> tilt-50 pre-drop (+10) -> drop pose (commanded, B1) -> release -> rise -> back to the hold pose."""
+    if T.opening() < 0.01:
+        raise Abort("no bag in the gripper")
+    T.move(*pre_d, 8, "pre drop")
+    got = T.move(dp, od, 6, "drop pose")
+    log(f"at drop: measured {got}, opening {T.opening():.4f}")
+    T.H("camera", "snapshot", "--out", str(out / "wrist_predrop.jpg"), "wrist")
+    T.gripper(a.open)
+    time.sleep(1.0)
+    T.H("camera", "snapshot", "--out", str(out / "wrist_dropped.jpg"), "wrist")
+    T.move([dp[0], dp[1], dp[2] + 30.0], od, 6, "rise 30")
+    T.move(hold[:3], tilt_o(hold[0], hold[1], hold[3], yaw), 8, "retreat")
+    res["result"] = "BAG_DROPPED"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run", required=True)
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--poses", default="motions/teach/teach1/poses.json")
+    ap.add_argument("--hover-dz", type=float, default=30.0)
+    ap.add_argument("--sag-ff", type=float, default=8.0)
+    ap.add_argument("--lift-z", default="64,80,100")
+    ap.add_argument("--hold", default="240,60,175,75", help="tool x,y,z,tilt to hold the bag at")
+    ap.add_argument("--drop-pose", default="bag_drop", help="taught pose to drop at ('' = grasp and hold only)")
+    ap.add_argument("--open", type=float, default=0.6)
+    ap.add_argument("--from-hold", action="store_true", help="bag already held: carry to --drop-pose and release")
+    ap.add_argument("--drop-above", type=float, default=20.0)
+    a = ap.parse_args()
+    T.DRY = a.dry_run
+    out = Path(f"/tmp/rua-agent/taught/{a.run}"); out.mkdir(parents=True, exist_ok=True)
+    T.LOGF = open(out / "log.txt", "a")
+    P = {p["pose"]: p for p in json.loads((ROOT / a.poses).read_text())["poses"]}
+    B = P["bag_grasp"]
+    b, ob = B["tool"]["position_mm"], B["tool"]["orientation"]
+    hold = [float(v) for v in a.hold.split(",")]
+    lifts = [float(v) for v in a.lift_z.split(",")]
+    res = {"run": a.run, "result": None}
+    try:
+        cur = T.pos()
+        log(f"start {cur}; bag_grasp {b} opening(taught) {B['gripper_opening']}")
+        yaw = ob["jaw_yaw_degrees"]
+        tin = [([b[0], b[1], 150.0], tilt_o(b[0], b[1], 60, yaw)), ([b[0], b[1], 130.0], tilt_o(b[0], b[1], 40, yaw)),
+               ([b[0], b[1], 110.0], ob)]
+        tout = [([b[0], b[1], 120.0], tilt_o(b[0], b[1], 40, yaw)), ([b[0], b[1], 140.0], tilt_o(b[0], b[1], 50, yaw)),
+                ([285.0, 110.0, 160.0], tilt_o(285.0, 110.0, 60, yaw)), (hold[:3], tilt_o(hold[0], hold[1], hold[3], yaw))]
+        for k, (p_, o_) in enumerate(tin):
+            T.preview(p_, o_, f"in{k}")
+        T.preview([b[0], b[1], b[2] + a.hover_dz], ob, "hover")
+        T.preview(b, ob, "grasp")
+        for z in lifts:
+            T.preview([b[0], b[1], z], ob, f"lift{z:.0f}")
+        for k, (p_, o_) in enumerate(tout):
+            T.preview(p_, o_, f"out{k}")
+        if a.drop_pose:
+            Dp = P[a.drop_pose]
+            T.preview(Dp["tool"]["position_mm"], Dp["tool"]["orientation"], "drop")
+        if a.drop_pose:
+            Dp = P[a.drop_pose]
+            dp, od = Dp.get("commanded_mm") or Dp["tool"]["position_mm"], Dp["tool"]["orientation"]
+            yaw_d = od["jaw_yaw_degrees"]
+            pre_d = ([dp[0], dp[1], dp[2] + 10.0], tilt_o(dp[0], dp[1], 50, yaw_d))
+            T.preview(*pre_d, "pre drop (tilt 50)")
+            T.preview(dp, od, "drop")
+        if a.dry_run:
+            res["result"] = "DRY_OK"
+            return
+        if a.from_hold:
+            if not a.drop_pose:
+                raise Abort("--from-hold needs --drop-pose")
+            o = T.opening()
+            log(f"from hold: {T.pos()} opening {o:.4f}")
+            if o < 0.01:
+                raise Abort("no bag in the gripper")
+            do_drop(T, out, dp, od, pre_d, hold, yaw, a, res)
+            return
+        T.gripper(a.open)
+        for k, (p_, o_) in enumerate(tin):
+            T.move(p_, o_, 12 if k == 0 else 8, f"in{k}")
+        got = T.move([b[0], b[1], b[2] + a.hover_dz + a.sag_ff], ob, 10, "hover")
+        zc = b[2] + a.hover_dz + a.sag_ff
+        zfloor = b[2] - 12.0
+        for k in range(20):
+            if got[2] <= b[2] + 1.0:
+                break
+            zc = max(zfloor, zc - min(5.0, got[2] - b[2]))
+            got = T.move([b[0], b[1], zc], ob, 4, f"down{k}")
+            if zc <= zfloor:
+                break
+        while got[2] < b[2] - 1.5 and zc < b[2] + 15:   # overshoot: correct upward only
+            zc += b[2] - got[2]
+            got = T.move([b[0], b[1], zc], ob, 3, "up-correct")
+        log(f"at grasp: measured {got} vs taught {b} (xy {math.dist(got[:2], b[:2]):.1f}, dz {got[2] - b[2]:+.1f}), cmd z {zc:.1f}")
+        T.H("camera", "snapshot", "--out", str(out / "wrist_pre.jpg"), "wrist")
+        g = T.gripper(0.0)
+        time.sleep(0.5)
+        o1 = T.opening()
+        log(f"CLOSE: kind {g.get('kind')} opening {o1:.4f} (taught {B['gripper_opening']})")
+        T.H("camera", "snapshot", "--out", str(out / "wrist_closed.jpg"), "wrist")
+        if g.get("kind") != "stopped_short" or o1 < 0.01:
+            T.gripper(a.open)
+            T.move([b[0], b[1], zc + a.hover_dz], ob, 6, "retreat up")
+            raise Abort(f"close empty (kind {g.get('kind')}, opening {o1:.4f}); opened and raised")
+        sag = zc - got[2]
+        for z in lifts:
+            got = T.move([b[0], b[1], z + sag], ob, 5, f"lift{z:.0f}")
+            o = T.opening()
+            log(f"  lift z {z}: measured {got[2]:.1f} opening {o:.4f}")
+            if o < 0.01:
+                raise Abort("bag lost during the lift")
+        for k, (p_, o_) in enumerate(tout):
+            got = T.move([p_[0], p_[1], p_[2] + sag], o_, 6, f"out{k}")
+            o = T.opening()
+            log(f"  {p_} measured {got} opening {o:.4f}")
+            if o < 0.01:
+                raise Abort("bag lost while moving to the hold pose")
+        o = T.opening()
+        log(f"HOLD at {got}, opening {o:.4f}")
+        T.H("camera", "snapshot", "--out", str(out / "wrist_hold.jpg"), "wrist")
+        res["result"] = "HOLDING_BAG" if o >= 0.01 else "BAG_LOST"
+        if a.drop_pose and o >= 0.01:
+            do_drop(T, out, dp, od, pre_d, hold, yaw, a, res)
+    except Abort as e:
+        res["result"] = f"ABORT: {e}"
+        log(f"ABORT: {e}")
+    finally:
+        (out / "result.json").write_text(json.dumps(res, indent=1, default=str))
+        log(f"RESULT {res['result']}  files: {out}")
+
+
+if __name__ == "__main__":
+    main()
