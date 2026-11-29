@@ -2,7 +2,7 @@
 
 Streams annotated MJPEG frames directly from the local `LiquidLevelMonitor` thread
 (never via RUA HTTP snapshots), supports 2-click browser CupROI calibration,
-and offers both Gemini natural-language orders and offline 1-click direct pour presets.
+and offers both Gemini natural-language orders and offline 1-click full drink (steep + pour) presets.
 """
 
 from __future__ import annotations
@@ -32,27 +32,29 @@ INDEX_HTML = """<!doctype html>
 <meta charset="utf-8">
 <title>AI Barista — Live Liquid Control HUD</title>
 <style>
-  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #11161d; color: #eef2f6; display: grid; grid-template-columns: 360px 1fr; height: 100vh; }
-  .panel { padding: 20px; border-right: 1px solid #263040; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
-  h2 { margin: 0 0 4px 0; font-size: 20px; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #11161d; color: #eef2f6; display: grid; grid-template-columns: 380px 1fr; height: 100vh; }
+  .panel { padding: 18px; border-right: 1px solid #263040; display: flex; flex-direction: column; gap: 11px; overflow-y: auto; }
+  h2 { margin: 0 0 2px 0; font-size: 20px; }
   .sub { color: #8fa1b3; font-size: 13px; }
-  button { padding: 12px 14px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; text-align: left; }
+  button { padding: 10px 13px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #fff; font-size: 14px; font-weight: 600; cursor: pointer; text-align: left; }
   button:hover { background: #2b3b54; }
   button.primary { background: #2563eb; border-color: #3b82f6; text-align: center; }
   textarea { width: 100%; box-sizing: border-box; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; padding: 10px; font-size: 14px; resize: vertical; }
-  .gauge { background: #0f172a; border: 1px solid #263040; border-radius: 10px; padding: 14px; }
-  .bar-bg { height: 22px; background: #1e293b; border-radius: 6px; overflow: hidden; margin-top: 8px; }
+  .gauge { background: #0f172a; border: 1px solid #263040; border-radius: 10px; padding: 12px; }
+  .bar-bg { height: 20px; background: #1e293b; border-radius: 6px; overflow: hidden; margin-top: 6px; }
   .bar-fill { height: 100%; background: #10b981; width: 0%; transition: width 0.08s linear; }
   .hud { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; position: relative; }
   #cam { max-width: 100%; max-height: 82vh; border-radius: 10px; border: 1px solid #334155; cursor: crosshair; }
-  .status { font-family: ui-monospace, monospace; font-size: 13px; color: #93c5fd; white-space: pre-wrap; background: #0b0f17; padding: 10px; border-radius: 8px; border: 1px solid #1e293b; min-height: 64px; }
+  .status { font-family: ui-monospace, monospace; font-size: 12.5px; color: #93c5fd; white-space: pre-wrap; background: #0b0f17; padding: 10px; border-radius: 8px; border: 1px solid #1e293b; min-height: 60px; }
+  .row { display: flex; gap: 6px; }
+  .row button { flex: 1; text-align: center; font-size: 13px; padding: 9px 8px; }
 </style>
 </head>
 <body>
   <div class="panel">
     <div>
-      <h2>AI Barista Control</h2>
-      <div class="sub">SO-101 + Gemini + RUA Real-Time Meniscus Stop</div>
+      <h2>Gemini Kopitiam Barista</h2>
+      <div class="sub">SO-101 + RUA Bag Steeping &amp; Closed-Loop Milk Pour</div>
     </div>
 
     <div class="gauge">
@@ -63,19 +65,26 @@ INDEX_HTML = """<!doctype html>
       <div class="sub" id="modeText" style="margin-top:6px;">Mode: --</div>
     </div>
 
-    <div class="sub">1-Click Presets (Gemini / Direct Offline Fallback):</div>
-    <button onclick="sendPreset(0.55, 'Make a Teh C Light (55% fill)')">Teh C Light — 55%</button>
-    <button onclick="sendPreset(0.70, 'Make a Teh C Regular (70% fill)')">Teh C Regular — 70%</button>
-    <button onclick="sendPreset(0.85, 'Make a Teh C Extra Creamy (85% fill)')">Teh C Extra Creamy — 85%</button>
+    <div class="sub">1-Click Full Drinks (泡茶/咖啡包 + 抓量杯闭环倒奶):</div>
+    <button onclick="sendDrink('coffee', 2, 0.70, 'Make a Kopi C Regular (steep coffee bag 2 dips, then pour milk to 70% fill)')">☕ Kopi C Regular — 泡咖啡包 + 倒奶 70%</button>
+    <button onclick="sendDrink('tea', 2, 0.70, 'Make a Teh C Regular (steep tea bag 2 dips, then pour milk to 70% fill)')">🍵 Teh C Regular — 泡红茶包 + 倒奶 70%</button>
+    <button onclick="sendDrink('tea', 3, 0.82, 'Make a Teh C Extra Creamy (steep tea bag 3 dips, then pour milk to 82% fill)')">🍵 Teh C Extra Creamy — 泡红茶包 + 倒奶 82%</button>
 
-    <label class="sub"><input type="checkbox" id="offlineDirect"> Offline Direct Pour (bypass LLM API)</label>
+    <div class="sub">Single-Skill Quick Test (单步调试):</div>
+    <div class="row">
+      <button onclick="sendDrink('coffee', 2, null, 'Steep coffee bag 2 dips only')">仅泡咖啡包</button>
+      <button onclick="sendDrink('tea', 2, null, 'Steep tea bag 2 dips only')">仅泡红茶包</button>
+      <button onclick="sendDrink(null, 0, 0.70, 'Pour milk to 70% fill only')">仅倒奶 70%</button>
+    </div>
 
-    <textarea id="promptBox" rows="3" placeholder="Custom Gemini order, e.g.: Make a rich milk tea around 80% full"></textarea>
-    <button class="primary" onclick="sendCustom()">Send Order to Gemini</button>
+    <label class="sub"><input type="checkbox" id="offlineDirect" __DEFAULT_DIRECT__> Direct Skill Execution (不调 LLM API，直接跑机械臂技能)</label>
 
-    <div style="display:flex;gap:8px;">
-      <button style="flex:1;text-align:center;" onclick="captureRef()">Snap Ref Frame</button>
-      <button style="flex:1;text-align:center;background:#991b1b;border-color:#dc2626;" onclick="emergencyStop()">STOP ARM</button>
+    <textarea id="promptBox" rows="2" placeholder="Custom Gemini order, e.g.: Make a strong Kopi C around 75% full"></textarea>
+    <button class="primary" onclick="sendCustom()">Send Natural-Language Order to Gemini</button>
+
+    <div class="row">
+      <button onclick="captureRef()">Snap Ref Frame</button>
+      <button style="background:#991b1b;border-color:#dc2626;" onclick="emergencyStop()">STOP ARM</button>
     </div>
 
     <div class="sub">Tip: Click Top-Left Cup Rim then Bottom-Right Cup Base on video to update CupROI.</div>
@@ -106,14 +115,21 @@ document.getElementById('cam').addEventListener('click', async (ev) => {
   }
 });
 
-async function sendPreset(ratio, text) {
+async function sendDrink(beverage, dips, ratio, text) {
   const direct = document.getElementById('offlineDirect').checked;
-  await fetch('/api/order', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({prompt: text, direct_ratio: direct ? ratio : null})});
+  await fetch('/api/order', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      prompt: text,
+      direct_plan: direct ? {beverage: beverage, dips: dips, ratio: ratio} : null
+    })
+  });
 }
 async function sendCustom() {
   const text = document.getElementById('promptBox').value.trim();
   if (!text) return;
-  await fetch('/api/order', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({prompt: text, direct_ratio: null})});
+  await fetch('/api/order', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({prompt: text, direct_plan: null})});
 }
 async function captureRef() {
   await fetch('/api/ref', {method:'POST'});
@@ -147,26 +163,40 @@ class BaristaHUDApp:
         station_url: str | None,
         model: str,
         layout_path: Path = DEFAULT_LAYOUT_PATH,
+        default_direct: bool | None = None,
     ) -> None:
         self.monitor = monitor
         self.station_url = station_url
         self.model = model
         self.layout_path = layout_path
+        self.default_direct = (
+            (not bool(os.environ.get("GEMINI_API_KEY")))
+            if default_direct is None
+            else default_direct
+        )
         self._lock = threading.Lock()
-        self.job_status = "Ready."
+        self.job_status = "Ready. Click a Kopi C / Teh C button to start!"
         self._busy = False
 
-    def trigger_order(self, prompt: str, direct_ratio: float | None) -> bool:
+    def trigger_order(
+        self,
+        prompt: str,
+        direct_plan: dict[str, Any] | None = None,
+        direct_ratio: float | None = None,
+    ) -> bool:
         with self._lock:
             if self._busy:
                 return False
             self._busy = True
             self.job_status = f"Running: {prompt}"
 
+        if direct_plan is None and direct_ratio is not None:
+            direct_plan = {"beverage": None, "dips": 0, "ratio": direct_ratio}
+
         def _worker() -> None:
             try:
-                if direct_ratio is not None:
-                    res = asyncio.run(self._run_direct_pour(direct_ratio))
+                if direct_plan is not None:
+                    res = asyncio.run(self._run_direct_plan(direct_plan))
                 else:
                     res = asyncio.run(
                         run_agent(
@@ -190,11 +220,15 @@ class BaristaHUDApp:
         threading.Thread(target=_worker, daemon=True).start()
         return True
 
-    async def _run_direct_pour(self, ratio: float) -> str:
+    async def _run_direct_plan(self, plan: dict[str, Any]) -> str:
+        beverage = plan.get("beverage")
+        dips = int(plan.get("dips") or 2)
+        ratio = plan.get("ratio")
         async with StationClient(self.station_url) as station:
+            await station.connect()
             arm_name = await station.resolve_arm_name(None)
             arm = station.arm(arm_name)
-            async with station.holding_lease(f"direct_pour_{ratio}", required_cameras=[]) as lease:
+            async with station.holding_lease("hud_direct_plan", required_cameras=[]) as lease:
                 if (await arm.state()).mode != ArmMode.holding:
                     await arm.enable()
                 tools = HackathonRobotTools(
@@ -202,18 +236,40 @@ class BaristaHUDApp:
                     lease,
                     arm_name,
                     liquid_monitor=self.monitor,
+                    reading_provider=self.monitor.latest,
+                    wrist_frame_provider=getattr(self.monitor, "request_wrist_frame", None),
                     layout_path=self.layout_path,
                 )
-                out = await tools.execute(
-                    [
-                        RobotToolCall(
-                            call_id="direct-1",
-                            name="pour_milk_until",
-                            arguments={"target_fill_ratio": ratio},
-                        )
-                    ]
-                )
-                return out[0].text
+                summaries: list[str] = []
+                if beverage in ("coffee", "tea"):
+                    with self._lock:
+                        self.job_status = f"Step 1: Steeping {beverage} bag ({dips} dips)..."
+                    out_steep = await tools.execute(
+                        [
+                            RobotToolCall(
+                                call_id="direct-steep",
+                                name="steep_tea_bag",
+                                arguments={"beverage": beverage, "dips": dips},
+                            )
+                        ]
+                    )
+                    summaries.append(out_steep[0].text)
+                    if out_steep[0].is_error:
+                        return " | ".join(summaries)
+                if ratio is not None:
+                    with self._lock:
+                        self.job_status = f"Step 2: Picking 70ml scoop & pouring milk to {float(ratio)*100:.0f}%..."
+                    out_pour = await tools.execute(
+                        [
+                            RobotToolCall(
+                                call_id="direct-pour",
+                                name="pour_milk_until",
+                                arguments={"target_fill_ratio": float(ratio)},
+                            )
+                        ]
+                    )
+                    summaries.append(out_pour[0].text)
+                return " | ".join(summaries)
 
     def emergency_stop(self) -> None:
         async def _stop() -> None:
@@ -264,7 +320,10 @@ def make_handler(app: BaristaHUDApp) -> type[BaseHTTPRequestHandler]:
 
         def do_GET(self) -> None:
             if self.path == "/":
-                raw = INDEX_HTML.encode()
+                html = INDEX_HTML.replace(
+                    "__DEFAULT_DIRECT__", "checked" if app.default_direct else ""
+                )
+                raw = html.encode()
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
@@ -304,7 +363,11 @@ def make_handler(app: BaristaHUDApp) -> type[BaseHTTPRequestHandler]:
             length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length).decode()) if length > 0 else {}
             if self.path == "/api/order":
-                ok = app.trigger_order(body.get("prompt", ""), body.get("direct_ratio"))
+                ok = app.trigger_order(
+                    body.get("prompt", ""),
+                    direct_plan=body.get("direct_plan"),
+                    direct_ratio=body.get("direct_ratio"),
+                )
                 self._send_json({"accepted": ok})
             elif self.path == "/api/ref":
                 app.monitor.request_reference_capture(
@@ -329,7 +392,7 @@ def main() -> None:
     parser.add_argument("--level-camera", default="0", help="OpenCV camera index or video path.")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--server", default=None, help="RUA station URL override.")
-    parser.add_argument("--model", default=os.environ.get("GEMINI_MODEL", "gemini-4-neon"))
+    parser.add_argument("--model", default=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"))
     args = parser.parse_args()
 
     cam_src: int | str = int(args.level_camera) if str(args.level_camera).isdigit() else args.level_camera
