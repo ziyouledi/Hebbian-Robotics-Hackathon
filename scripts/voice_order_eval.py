@@ -3,7 +3,7 @@
   asr+text : Seed ASR transcript → chat model maps the text to menu candidates
   audio    : an audio-capable Seed model listens to the clip and returns candidates directly
 
-    set -a; . ~/.config/interview-copilot.env; . ~/.config/ark.env; set +a
+    # keys come from .env: VOLC_ASR_API_KEY, ARK_API_KEY (and GEMINI_API_KEY for audio:gemini)
     .venv/bin/python scripts/voice_order_eval.py                       # all pipelines
     .venv/bin/python scripts/voice_order_eval.py --only audio:doubao-seed-2-0-mini-260428
     .venv/bin/python scripts/voice_order_eval.py --only audio:gemini --only asr+text --workers 1   # on site, needs GEMINI_API_KEY
@@ -13,6 +13,8 @@ candidate is offered, off-menu clips correctly rejected, latency p50/p90.
 """
 
 from __future__ import annotations
+
+from dotenv import load_dotenv
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -37,6 +39,7 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--out", type=Path, default=Path("logs/voice_order_eval.json"))
     args = ap.parse_args()
+    load_dotenv()
     menu = load_menu()
     clips = json.loads((args.clips / "manifest.json").read_text())
 

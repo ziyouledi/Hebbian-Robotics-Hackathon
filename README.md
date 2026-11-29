@@ -24,13 +24,14 @@ python -m hackathon.agent --model <GEMINI_MODEL_ID> --camera sim_overview "Pick 
 
 ### Phone Ordering (scan QR, tap or speak)
 
-The HUD also starts a phone ordering server on its own port (8090) and can open a Cloudflare
-quick tunnel to it. Only the ordering routes live on 8090, so the tunnel never exposes the
+Off by default; the simulator and HUD do not need it. With `--order-port 8090` the HUD also starts a
+phone ordering server on that port and can open a Cloudflare quick tunnel to it. Only the ordering routes live on 8090, so the tunnel never exposes the
 HUD's `/api/stop`, `/api/roi` or camera stream.
 
 ```bash
 brew install cloudflared ffmpeg            # once
-python -m hackathon.hud_server --level-camera "<iPhone camera name>" --tunnel
+pip install -e ".[sim,vision,order]"
+python -m hackathon.hud_server --level-camera "<iPhone camera name>" --order-port 8090 --tunnel
 # open http://127.0.0.1:8080, the QR code for customers is in the left panel
 ```
 

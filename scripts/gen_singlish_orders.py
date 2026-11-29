@@ -5,11 +5,13 @@ Singaporean; seed-audio renders the description ("Singaporean uncle, strong loca
 convincingly, so these clips are a better stand-in for real customers. Still synthetic:
 re-check with a few real recordings on site.
 
-    set -a; . ~/.config/interview-copilot.env; set +a     # VOLC_ASR_API_KEY works for seed-audio too
+    # needs VOLC_ASR_API_KEY in .env (the same key works for seed-audio)
     .venv/bin/python scripts/gen_singlish_orders.py       # → artifacts/singlish_orders/*.mp3 + manifest.json
 """
 
 from __future__ import annotations
+
+from dotenv import load_dotenv
 
 import argparse
 import base64
@@ -86,6 +88,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=Path("artifacts/singlish_orders"))
     ap.add_argument("--workers", type=int, default=4)
     args = ap.parse_args()
+    load_dotenv()
     key = os.environ["VOLC_ASR_API_KEY"]
     args.out.mkdir(parents=True, exist_ok=True)
     jobs = []

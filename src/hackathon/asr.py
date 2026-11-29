@@ -1,6 +1,6 @@
 """One-shot speech-to-text for short spoken orders, via Volcengine Seed ASR (Doubao bigmodel).
 
-Same binary WebSocket protocol as interview-copilot's `copilot/doubao.py`: every frame is a
+Volcengine's binary WebSocket protocol: every frame is a
 4-byte header + 4-byte sequence + 4-byte length + gzipped payload; audio goes in as 16 kHz
 mono 16-bit PCM. Here a whole clip (a few seconds from the phone) is sent at once and the
 definite utterances are joined into one transcript.

@@ -25,7 +25,6 @@ from hebbian_rua.client.contract.station_api import ArmMode
 from hackathon.agent import build_liquid_monitor_from_layout, run_agent
 from hackathon.skills import DEFAULT_LAYOUT_PATH, HackathonRobotTools
 from hackathon.menu import load_menu
-from hackathon.order_server import OrderApp, qr_svg, serve_orders, start_tunnel
 from hackathon.orders import Order, OrderQueue
 from hackathon.vision import CupROI, LiquidLevelMonitor
 
@@ -431,6 +430,8 @@ def make_handler(app: BaristaHUDApp) -> type[BaseHTTPRequestHandler]:
                 if not app.order_url:
                     self.send_error(HTTPStatus.NOT_FOUND)
                     return
+                from hackathon.order_server import qr_svg
+
                 raw = qr_svg(app.order_url).encode()
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "image/svg+xml")
@@ -514,8 +515,9 @@ def main() -> None:
     parser.add_argument(
         "--order-port",
         type=int,
-        default=8090,
-        help="Phone ordering server port (separate from this HUD so a tunnel never exposes /api/stop). 0 disables.",
+        default=0,
+        help="Start phone ordering on this port, e.g. 8090 (separate from this HUD so a tunnel never exposes "
+        "/api/stop). Off by default; needs the 'order' extra.",
     )
     parser.add_argument("--tunnel", action="store_true", help="Open a Cloudflare quick tunnel to the order port.")
     parser.add_argument("--public-url", default=None, help="Use this URL in the QR code instead of a tunnel.")
@@ -528,6 +530,8 @@ def main() -> None:
     app = BaristaHUDApp(monitor, station_url=args.server, model=args.model)
     tunnel = None
     if args.order_port:
+        from hackathon.order_server import OrderApp, serve_orders, start_tunnel
+
         app.orders = OrderQueue(app.pour_for_order).start()
         serve_orders(OrderApp(load_menu(), app.orders), args.order_port)
         base = args.public_url or f"http://127.0.0.1:{args.order_port}"
