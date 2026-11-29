@@ -61,10 +61,16 @@ def detect_color_sticker(
     *,
     min_area_px: float = 20.0,
     search_box: tuple[int, int, int, int] | None = None,
+    prefer_xy: tuple[float, float] | None = None,
+    prefer_min_area_ratio: float = 0.3,
 ) -> StickerDetection | None:
     """Detect a matte neon-green or neon-magenta sticker in <1ms using HSV + image moments.
 
     `search_box` is optional `(x1, y1, x2, y2)` in pixel coordinates.
+    `prefer_xy` (full-frame pixels) picks the qualifying blob whose centroid is nearest that point
+    instead of the largest one -- needed when several same-colour stickers are in view
+    (e.g. the long scoop-handle strip outsizes the round coffee-bag dot). Only blobs of at least
+    `prefer_min_area_ratio` x the largest blob's area are considered, so small noise specks lose.
     """
     if frame_bgr is None or frame_bgr.size == 0:
         return None
@@ -100,7 +106,26 @@ def detect_color_sticker(
     if not contours:
         return None
 
-    best = max(contours, key=cv2.contourArea)
+    if prefer_xy is None:
+        best = max(contours, key=cv2.contourArea)
+    else:
+        # Ignore specks far smaller than the dominant blob (real-camera noise near the reference
+        # point must not beat the true sticker), then take the nearest remaining blob.
+        largest_area = max(cv2.contourArea(c) for c in contours)
+        min_candidate_area = max(min_area_px, prefer_min_area_ratio * largest_area)
+        candidates = [c for c in contours if cv2.contourArea(c) >= min_candidate_area]
+        if not candidates:
+            return None
+
+        def _dist_sq(c: np.ndarray) -> float:
+            mc = cv2.moments(c)
+            if mc["m00"] <= 1e-5:
+                return float("inf")
+            dx = x1 + mc["m10"] / mc["m00"] - prefer_xy[0]
+            dy = y1 + mc["m01"] / mc["m00"] - prefer_xy[1]
+            return dx * dx + dy * dy
+
+        best = min(candidates, key=_dist_sq)
     area = float(cv2.contourArea(best))
     if area < min_area_px:
         return None
