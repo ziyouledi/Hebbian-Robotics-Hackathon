@@ -2,7 +2,7 @@
 
 ## Done & Verified Locally
 - **Sticker + Wrist-Camera Eye-in-Hand Visual Servoing (`src/hackathon/vision.py`, `src/hackathon/skills.py`, `src/hackathon/mujoco_sim.py`)**:
-  - Added `<camera name="wrist_cam">` on `gripper_link` (`wrist_camera_board_joint`), matte **neon-green** stickers on the 70ml scoop handle, coffee bag tab, and clear cup base, matte **neon-magenta** sticker on the tea bag tab, and cyan coaster zone ring on the tray.
+  - Added `<camera name="wrist_cam">` on `gripper_link` (`wrist_camera_board_joint`), matte **neon-green** stickers on the coffee bag tab and clear cup base, an **orange** tab on the 70ml scoop handle (green there was mistaken for the coffee bag on the wide bag scan), matte **neon-magenta** sticker on the tea bag tab, and cyan coaster zone ring on the tray.
   - Implemented sub-millisecond HSV + moments `detect_color_sticker()` and 2-step closed-loop Eye-in-Hand centering (`_visual_servo_vertical_wrist`).
   - Implemented **Vertical-Jaw Align (`wrist_roll = -87°`) -> Eccentric Straddle (`+6.2mm` left-perp, `-5.5mm` Z) -> `90°` `wrist_roll` Rotation -> Snug & Clamp** on the 70ml scoop handle.
   - Implemented automatic horizontal `CupROI` recentering (`_maybe_track_cup_base_sticker`) + world `(dx, dy)` cup shift propagation (`_estimate_cup_shift_mm`) from the cup's neon-green base sticker.
@@ -21,5 +21,5 @@
 - None (`squeue` empty; all cluster artifacts completed and pulled locally).
 
 ## Next Steps (On-Site at Lorong AI)
-1. Pack physical props with matte stickers applied: neon-green strip on 70ml grey scoop handle (over foam tape), neon-green dot on Coffee white box/bag, neon-magenta dot on Tea white box/bag, neon-green base strip at `0–6mm` bottom of clear cups, plus royal-blue backdrop card.
+1. Pack physical props with matte stickers applied: orange strip on 70ml grey scoop handle (over foam tape; re-measure its hue under venue light), neon-green dot on Coffee white box/bag, neon-magenta dot on Tea white box/bag, neon-green base strip at `0–6mm` bottom of clear cups, plus royal-blue backdrop card.
 2. Follow the Sunday 09:00–17:00 Level 1 -> Level 5 progressive video capture ladder in `PLAN.md` (`scripts/teach_poses.py` first on real SO-101 hardware).
