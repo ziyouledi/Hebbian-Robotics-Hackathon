@@ -124,7 +124,17 @@ def main():
                     ox, oy = (float(q) for q in a.shift_xy.split(","))
                     dx, dy = dx + ox, dy + oy
                 a.shift_xy = f"{dx},{dy}"
-        if not flags and "moved a lot" in calib:   # B14: Gemini found the bag 86 mm away -> fixed fallback grabbed the clear cup
+        import re
+        mt = re.search(r"target=\(([-\d.]+),([-\d.]+)\)", calib)
+        if mt and clear_info and clear_info.get("decision") in ("APPLY", "INPLACE"):
+            cc = (T.CLEAR_PROVEN_CENTER[0] + clear_info["shift"][0], T.CLEAR_PROVEN_CENTER[1] + clear_info["shift"][1])
+            bt = (float(mt.group(1)), float(mt.group(2)))
+            if math.dist(bt, cc) < 40.0:     # B16 dry-run: Gemini 'bag' = the bag still sitting in the clear cup
+                gem_abort = (f"Gemini bag target {bt} is {math.dist(bt, cc):.0f} mm from the clear-cup centre "
+                             f"{tuple(round(v, 1) for v in cc)}: the bag is still IN the clear cup -> reset the props")
+        if gem_abort:
+            pass
+        elif not flags and "moved a lot" in calib:   # B14: Gemini found the bag 86 mm away -> fixed fallback grabbed the clear cup
             gem_abort = f"Gemini located the bag beyond the {a.gemini_max_mm:g} mm cap ({calib[:110]}) -> not picking at the old spot"
         elif not flags:
             age = time.time() - a.gemini_fallback_time if a.gemini_fallback_time else None

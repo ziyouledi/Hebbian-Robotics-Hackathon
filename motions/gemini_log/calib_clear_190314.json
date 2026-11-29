@@ -1,0 +1,52 @@
+{
+ "target": "clear",
+ "ts": "190314",
+ "time": "2026-11-29 19:03:14",
+ "mode": "calib",
+ "model": "gemini-3.8-flash",
+ "pose": "bag_drop",
+ "frame": "/tmp/rua-agent/gemini_calib/clear_190314.jpg",
+ "now": {
+  "gemini_px": [
+   992.6,
+   273.6
+  ],
+  "calls": [
+   [
+    1006.1,
+    269.3
+   ],
+   [
+    979.2,
+    277.9
+   ]
+  ],
+  "call_spread_px": 28.2,
+  "agree": false
+ },
+ "gemini_s": 6.31,
+ "plate_shift_mm": [
+  17.7,
+  44.5
+ ],
+ "plate_check": "WARN",
+ "source": "plate",
+ "total_shift_mm": [
+  52.3,
+  51.9
+ ],
+ "ref_px": [
+  545.3,
+  384.1
+ ],
+ "dmm": [
+  17.7,
+  44.5
+ ],
+ "d_mm": 47.9,
+ "decision": "APPLY",
+ "reason": "Gemini calls disagree -> pink plate centroid shift; ok",
+ "annotated": "/tmp/rua-agent/gemini_calib/clear_190314_annot.jpg",
+ "flags": "--clear-shift=52.3,51.9",
+ "total_s": 7.85
+}

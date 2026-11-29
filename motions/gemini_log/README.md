@@ -82,3 +82,7 @@
 | calib_bag_190223 | 2026-11-29 19:02:23 | absolute | gemini [481.3, 425.5] hsv None ref None | dpx None dmm [20.1, -73.7] -> APPLY --shift-xy=20.1,-73.7 (ok) | |
 | calib_clear_190238 | 2026-11-29 19:02:38 | calib | gemini [728.3, 349.2] hsv None ref [545.3, 384.1] | dpx None dmm [17.5, 44.7] -> APPLY --clear-shift=52.1,52.1 (Gemini calls disagree -> pink plate centroid shift; ok) | |
 | calib_bag_190251 | 2026-11-29 19:02:51 | absolute | gemini [481.3, 422.6] hsv None ref None | dpx None dmm [21.1, -75.2] -> APPLY --shift-xy=21.1,-75.2 (ok) | |
+| calib_clear_190314 | 2026-11-29 19:03:14 | calib | gemini [992.6, 273.6] hsv None ref [545.3, 384.1] | dpx None dmm [17.7, 44.5] -> APPLY --clear-shift=52.3,51.9 (Gemini calls disagree -> pink plate centroid shift; ok) | |
+| calib_bag_190322 | 2026-11-29 19:03:22 | absolute | gemini [478.1, 422.6] hsv None ref None | dpx None dmm [22.7, -74.2] -> APPLY --shift-xy=22.7,-74.2 (ok) | |
+| calib_clear_190343 | 2026-11-29 19:03:43 | calib | gemini [995.8, 271.8] hsv None ref [545.3, 384.1] | dpx None dmm [-191.5, -209.9] -> ABORT  (clear cup moved 284.2 > 60.0 mm) | |
+| calib_bag_190351 | 2026-11-29 19:03:51 | absolute | gemini [478.1, 424.1] hsv None ref None | dpx None dmm [22.2, -73.4] -> APPLY --shift-xy=22.2,-73.4 (ok) | |
