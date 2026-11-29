@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "ah-huat-barista": {
+      "type": "stdio",
+      "command": ".venv/bin/python",
+      "args": ["-m", "hackathon.mcp_barista"],
+      "env": {
+        "ORDER_BASE_URL": "http://127.0.0.1:8090"
+      }
+    }
+  }
+}
