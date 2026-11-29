@@ -1,0 +1,42 @@
+{
+ "target": "clear",
+ "pose": "clear_cup_center",
+ "center_xy": [
+  329.8,
+  19.9
+ ],
+ "proven_center_xy": [
+  295.2,
+  12.5
+ ],
+ "time": "2026-11-29 18:08:36",
+ "model": "gemini-3.8-flash",
+ "gemini_px": [
+  545.3,
+  384.1
+ ],
+ "calls": [
+  [
+   545.3,
+   384.5
+  ],
+  [
+   545.3,
+   383.8
+  ]
+ ],
+ "call_spread_px": 0.7,
+ "agree": true,
+ "user_confirmed": "2026-11-29 18:12 hover at clear_cup_center looked centred",
+ "previous_reference": {
+  "frame": "/tmp/rua-agent/gemini_calib/bag_175442.jpg (B12 pre-run)",
+  "gemini_px": [
+   602.9,
+   404.6
+  ],
+  "center_xy": [
+   295.2,
+   12.5
+  ]
+ }
+}

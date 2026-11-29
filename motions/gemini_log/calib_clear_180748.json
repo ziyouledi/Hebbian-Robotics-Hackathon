@@ -1,0 +1,35 @@
+{
+ "target": "clear",
+ "ts": "180748",
+ "time": "2026-11-29 18:07:48",
+ "mode": "save-reference",
+ "model": "gemini-3.8-flash",
+ "pose": "bag_drop",
+ "frame": "/tmp/rua-agent/gemini_calib/bag_175442.jpg",
+ "now": {
+  "gemini_px": [
+   602.9,
+   406.1
+  ],
+  "calls": [
+   [
+    605.4,
+    406.8
+   ],
+   [
+    597.8,
+    403.9
+   ],
+   [
+    602.9,
+    406.1
+   ]
+  ],
+  "call_spread_px": 8.1,
+  "agree": false
+ },
+ "gemini_s": 9.47,
+ "decision": "SKIP",
+ "reason": "error: RuntimeError: reference not saved: detectors disagree {'gemini_px': [602.9, 406.1], 'calls': [[605.4, 406.8], [597.8, 403.9], [602.9, 406.1]], 'call_spread_px': 8.1, 'agree': False}",
+ "total_s": 9.48
+}

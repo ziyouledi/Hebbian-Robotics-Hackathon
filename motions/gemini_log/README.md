@@ -27,3 +27,17 @@
 | calib_cup_175928 | 2026-11-29 17:59:28 | absolute | gemini [670.7, 200.2] hsv [676.8, 148.1] ref None | dpx None dmm [15.3, 13.9] -> SKIP  (WARN object moved a lot (20.7 > 10.0 mm), re-teach) | |
 | calib_cup_180014 | 2026-11-29 18:00:14 | absolute | gemini [675.8, 149.0] hsv [676.8, 147.6] ref None | dpx None dmm [11.8, 2.3] -> SKIP  (WARN object moved a lot (12.0 > 10.0 mm), re-teach) | |
 | calib_cup_180047 | 2026-11-29 18:00:47 | absolute | gemini [686.1, 160.6] hsv [680.9, 160.9] ref None | dpx None dmm [2.5, 6.2] -> APPLY --shift-right-mm=-6.6 --deeper-mm=-0.5 (ok) | |
+| calib_clear_180748 | 2026-11-29 18:07:48 | save-reference | gemini [602.9, 406.1] hsv None ref None | dpx None dmm None -> SKIP  (error: RuntimeError: reference not saved: detectors disagree {'gemini_px': [602.9, 406.1], 'calls': [[605.4, 406.8], [597.8, 403.9], [602.9, 406.1]], 'call_spread_px': 8.1, 'agree': False}) | |
+| calib_clear_180758 | 2026-11-29 18:07:58 | calib | gemini [603.5, 405.0] hsv None ref None | dpx None dmm None -> SKIP  (error: RuntimeError: no reference motions/gemini_calib/reference_clear.json) | |
+| calib_clear_180817 | 2026-11-29 18:08:17 | save-reference | gemini [602.9, 404.6] hsv None ref [602.9, 404.6] | dpx None dmm None -> REFERENCE  (saved motions/gemini_calib/reference_clear.json) | |
+| calib_clear_180828 | 2026-11-29 18:08:28 | calib | gemini [602.9, 405.7] hsv None ref [602.9, 404.6] | dpx None dmm [-0.4, 0.6] -> INPLACE  (|d| 0.7 < 4.0 mm) | |
+| calib_clear_180836 | 2026-11-29 18:08:36 | calib | gemini [545.3, 384.1] hsv None ref [602.9, 404.6] | dpx None dmm [34.6, 7.4] -> APPLY --clear-shift=34.6,7.4 (ok) | |
+| calib_clear_181519 | 2026-11-29 18:15:19 | calib | gemini [544.6, 383.8] hsv None ref [545.3, 384.1] | dpx None dmm [0.4, 0.1] -> INPLACE --clear-shift=34.6,7.4 (|d| 0.4 < 4.0 mm) | |
+| calib_clear_181542 | 2026-11-29 18:15:42 | calib | gemini [542.1, 382.3] hsv None ref [545.3, 384.1] | dpx None dmm [2.2, 0.1] -> INPLACE --clear-shift=34.6,7.4 (|d| 2.2 < 4.0 mm) | |
+| calib_clear_181610 | 2026-11-29 18:16:10 | calib | gemini [543.4, 380.9] hsv None ref [545.3, 384.1] | dpx None dmm [2.0, -1.0] -> INPLACE --clear-shift=34.6,7.4 (|d| 2.3 < 4.0 mm) | |
+| calib_bag_181619 | 2026-11-29 18:16:19 | absolute | gemini [408.3, 575.6] hsv None ref None | dpx None dmm [3.6, 20.6] -> SKIP  (WARN object moved a lot (21.0 > 20.0 mm), re-teach) | |
+| calib_clear_181648 | 2026-11-29 18:16:48 | calib | gemini [545.3, 387.4] hsv None ref [545.3, 384.1] | dpx None dmm [-1.1, 1.7] -> INPLACE --clear-shift=34.6,7.4 (|d| 2.0 < 4.0 mm) | |
+| calib_clear_181707 | 2026-11-29 18:17:07 | calib | gemini [544.0, 381.6] hsv None ref [545.3, 384.1] | dpx None dmm [1.5, -0.9] -> INPLACE --clear-shift=34.6,7.4 (|d| 1.7 < 4.0 mm) | |
+| calib_clear_181731 | 2026-11-29 18:17:31 | calib | gemini [544.0, 384.1] hsv None ref [545.3, 384.1] | dpx None dmm [0.6, 0.4] -> INPLACE --clear-shift=34.6,7.4 (|d| 0.7 < 4.0 mm) | |
+| calib_clear_181757 | 2026-11-29 18:17:57 | calib | gemini [544.6, 382.3] hsv None ref [545.3, 384.1] | dpx None dmm [1.0, -0.7] -> INPLACE --clear-shift=34.6,7.4 (|d| 1.2 < 4.0 mm) | |
+| calib_bag_181812 | 2026-11-29 18:18:12 | absolute | gemini [410.2, 578.2] hsv None ref None | dpx None dmm [1.9, 21.2] -> APPLY --shift-xy=1.9,21.2 (ok) | |

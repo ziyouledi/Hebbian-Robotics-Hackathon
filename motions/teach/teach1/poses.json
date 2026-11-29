@@ -737,6 +737,44 @@
     "overview_raw": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/cup_grasp_a22/overview_raw.jpg",
     "overview": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/cup_grasp_a22/overview.jpg"
    }
+  },
+  {
+   "pose": "clear_cup_center",
+   "time": "2026-11-29 18:11",
+   "tool": {
+    "position_mm": [
+     330.8,
+     17.3,
+     194.5
+    ],
+    "commanded_mm": [
+     329.8,
+     19.9,
+     200.0
+    ],
+    "orientation": {
+     "approach": [
+      0.7124788353079478,
+      0.048722779459203294,
+      -0.7
+     ],
+     "jaw_yaw_degrees": 90.0,
+     "jaw_yaw_reference": "world_x"
+    }
+   },
+   "gripper_opening": 0.0135,
+   "gemini_reference": {
+    "frame": "motions/gemini_calib/reference_clear.jpg (overview-2 18:08:36, arm parked home)",
+    "clear_cup_px": [
+     545.3,
+     384.1
+    ]
+   },
+   "proven_center_xy": [
+    295.2,
+    12.5
+   ],
+   "note": "User 18:12 'the position looks good': hover above the clear cup (arm empty, z~200) = canonical clear-cup CENTRE. commanded xy = bag_drop xy (295.2,12.5) + Gemini clear-cup shift (+34.6,+7.4) (plate centroid cross-check +38.5,+5.1). bag_drop and cup_on_plate (pour) were proven with the clear cup centred at proven_center_xy; their offsets from the centre are kept and re-based on this centre (see docs/gemini_calibration.md)."
   }
  ]
 }

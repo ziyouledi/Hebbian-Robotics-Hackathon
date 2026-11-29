@@ -46,7 +46,64 @@ TARGETS = {
         "coffee_bag": "the centre of the printed paper coffee drip bag itself (NOT the white rack/stand holding it, "
                       "NOT any cup); point at the bag's paper body",
         "white_rack": "the centre of the white rack / stand that holds the coffee bag"}),
+    # clear cup on the pink plate: bag DROP + cup POUR poses follow it (relative to the proven-scene reference)
+    "clear": dict(pose="bag_drop", label="cup_opening", objects={
+        "cup_opening": "the centre of the opening of the clear transparent plastic cup"}),
 }
+CLEAR_Z, CLEAR_MAX_MM = 80.0, 60.0
+
+
+def clear_shift(cam, px_now, px_ref, z=CLEAR_Z) -> np.ndarray:
+    """World XY shift of the clear cup: same camera/prompt/z for both -> constant Gemini bias cancels."""
+    a = cam.pixel_to_world(float(px_now[0]), float(px_now[1]), z)[:2]
+    b = cam.pixel_to_world(float(px_ref[0]), float(px_ref[1]), z)[:2]
+    return np.asarray(a, float) - np.asarray(b, float)
+
+
+def clear_decide(dmm, agree: bool, max_mm: float = CLEAR_MAX_MM):
+    """-> (APPLY|INPLACE|ABORT, reason). No fallback: if the clear cup is not found / moved too far, do not pick."""
+    d = float(math.hypot(*dmm))
+    if not agree:
+        return "ABORT", "clear-cup calls disagree"
+    if d > max_mm:
+        return "ABORT", f"clear cup moved {d:.1f} > {max_mm} mm"
+    if d < MIN_MM:
+        return "INPLACE", f"|d| {d:.1f} < {MIN_MM} mm"
+    return "APPLY", "ok"
+
+
+PLATE_Z, PLATE_AGREE_MM = 20.0, 10.0
+
+
+def pink_centroid(img):
+    """Pink plate centroid (px) in an overview-2 frame (largest pink blob below the top 200 rows) or None."""
+    import cv2
+    h = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    m = cv2.inRange(h, (150, 80, 80), (179, 255, 255)) | cv2.inRange(h, (0, 120, 80), (6, 255, 255))
+    m[:200] = 0
+    n, _, st, ce = cv2.connectedComponentsWithStats(m)
+    if n < 2:
+        return None
+    i = 1 + int(np.argmax(st[1:, 4]))
+    return None if st[i, 4] < 5000 else [float(ce[i][0]), float(ce[i][1])]
+
+
+def clear_total_shift(ref: dict, delta_mm) -> np.ndarray:
+    """Shift for the bag DROP / cup POUR poses (proven with the clear cup at ref['proven_center_xy']):
+    (clear_cup_center - proven centre) + Gemini delta since the reference frame."""
+    base = np.asarray(ref.get("center_xy", [0, 0]), float) - np.asarray(ref.get("proven_center_xy", ref.get("center_xy", [0, 0])), float)
+    return base + np.asarray(delta_mm, float)
+
+
+def annotate(img, px, out_path, label):
+    import cv2
+    im = img.copy()
+    u, v = int(round(px[0])), int(round(px[1]))
+    cv2.drawMarker(im, (u, v), (0, 0, 255), cv2.MARKER_CROSS, 40, 3)
+    cv2.circle(im, (u, v), 25, (0, 0, 255), 2)
+    cv2.putText(im, label, (u + 30, v - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+    cv2.imwrite(str(out_path), im)
+    return out_path
 
 
 # ----------------------------------------------------------------------------------------------- pure helpers
@@ -158,7 +215,7 @@ def measure(img, target: str, locate, hsv=None, n: int = 1) -> dict:
             r = np.median(racks, axis=0)
             out["rack_px"] = [round(float(v), 1) for v in r]
             out["bag_rack_px"] = round(float(np.hypot(*(g - r))), 1)
-        agree = out["call_spread_px"] <= BAG_AGREE_PX
+        agree = out["call_spread_px"] <= (AGREE_PX if target == "clear" else BAG_AGREE_PX)
     out["agree"] = bool(agree)
     return out
 
@@ -236,7 +293,7 @@ def main(argv=None):
         work = Path("/tmp/rua-agent/gemini_calib"); work.mkdir(parents=True, exist_ok=True)
         frame = Path(a.image) if a.image else work / f"{a.target}_{ts}.jpg"
         img = cv2.imread(str(frame)) if a.image else grab(frame)
-        n = 3 if a.save_reference else (2 if a.target == "bag" else 1)  # same n in absolute mode
+        n = 3 if a.save_reference else (2 if a.target in ("bag", "clear") else 1)  # same n in absolute mode
         locate, model = live_locate(a.timeout if a.save_reference else a.timeout / n)
         rec.update(model=model, pose=pose_name, frame=str(frame))
         tg = time.time()
@@ -251,9 +308,47 @@ def main(argv=None):
                 raise RuntimeError(f"reference not saved: detectors disagree {m}")
             shutil.copy(frame, CALIB_DIR / f"reference_{a.target}.jpg")
             ref = dict(target=a.target, pose=T["pose"], pose_xy=txy, time=rec["time"], model=model, **m)
+            if a.target == "clear" and ref_json.exists():   # keep the canonical centre geometry across re-references
+                old = json.loads(ref_json.read_text())
+                for k in ("center_xy", "proven_center_xy"):
+                    if k in old:
+                        ref[k] = old[k]
             ref_json.write_text(json.dumps(ref, indent=1))
             rec.update(decision="REFERENCE", ref_px=m["gemini_px"], reason=f"saved {ref_json.relative_to(ROOT)}")
             print(f"CALIB {a.target} REFERENCE saved: gemini {m['gemini_px']} hsv {m.get('hsv_px')} -> {ref_json.relative_to(ROOT)}")
+        elif a.target == "clear":
+            sys.path.insert(0, str(ROOT / "src"))
+            from hackathon.real.camera_pose import load_pose
+            if not ref_json.exists():
+                raise RuntimeError(f"no reference {ref_json.relative_to(ROOT)}")
+            ref = json.loads(ref_json.read_text())
+            cam = load_pose()
+            dmm = clear_shift(cam, m["gemini_px"], ref["gemini_px"])
+            dec, why = clear_decide(dmm, m["agree"], a.apply_max_mm)
+            # cross-check: pink plate centroid shift between the reference frame and now (must agree within 10 mm)
+            ref_img = cv2.imread(str(CALIB_DIR / "reference_clear.jpg"))
+            pc0, pc1 = (pink_centroid(ref_img) if ref_img is not None else None), pink_centroid(img)
+            if pc0 and pc1:
+                pd = clear_shift(cam, pc1, pc0, PLATE_Z)
+                rec["plate_shift_mm"] = [round(float(v), 1) for v in pd]
+                rec["plate_check"] = "ok" if math.dist(pd, dmm) <= PLATE_AGREE_MM else "WARN"
+                if rec["plate_check"] == "WARN":
+                    print(f"WARN clear: Gemini shift {np.round(dmm, 1)} vs pink plate shift {np.round(pd, 1)} differ > {PLATE_AGREE_MM} mm")
+            else:
+                rec["plate_check"] = "no plate"
+            tot = clear_total_shift(ref, dmm) if dec in ("APPLY", "INPLACE") else np.zeros(2)
+            if dec == "INPLACE":
+                dmm_eff = np.zeros(2); tot = clear_total_shift(ref, dmm_eff)
+            rec["total_shift_mm"] = [round(float(v), 1) for v in tot]
+            ann = annotate(img, m["gemini_px"], work / f"clear_{ts}_annot.jpg", f"clear cup d=({dmm[0]:+.0f},{dmm[1]:+.0f})mm")
+            rec.update(ref_px=ref["gemini_px"], dmm=[round(float(v), 1) for v in dmm], d_mm=round(float(np.hypot(*dmm)), 1),
+                       decision=dec, reason=why, annotated=str(ann),
+                       flags=f"--clear-shift={round(float(tot[0]), 1) + 0.0},{round(float(tot[1]), 1) + 0.0}" if dec != "ABORT" else "")
+            flags = rec["flags"]
+            print(f"CALIB clear px {m['gemini_px']} ref {ref['gemini_px']} dmm=({dmm[0]:+.1f},{dmm[1]:+.1f}) |d|={rec['d_mm']:.1f} "
+                  f"-> {dec} ({why}) total pose shift {rec['total_shift_mm']} plate {rec.get('plate_shift_mm')} {rec['plate_check']} "
+                  f"[calls {m.get('calls')} spread {m.get('call_spread_px')} px] annotated {ann}")
+            print(f"CLEAR_DECISION {dec}")
         elif a.mode == "absolute":
             sys.path.insert(0, str(ROOT / "src"))
             from hackathon.real.camera_pose import load_pose

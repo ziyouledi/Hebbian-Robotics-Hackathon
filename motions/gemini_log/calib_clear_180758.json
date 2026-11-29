@@ -1,0 +1,31 @@
+{
+ "target": "clear",
+ "ts": "180758",
+ "time": "2026-11-29 18:07:58",
+ "mode": "calib",
+ "model": "gemini-3.8-flash",
+ "pose": "bag_drop",
+ "frame": "/tmp/rua-agent/gemini_calib/cup_180047.jpg",
+ "now": {
+  "gemini_px": [
+   603.5,
+   405.0
+  ],
+  "calls": [
+   [
+    604.2,
+    403.9
+   ],
+   [
+    602.9,
+    406.1
+   ]
+  ],
+  "call_spread_px": 2.6,
+  "agree": true
+ },
+ "gemini_s": 7.54,
+ "decision": "SKIP",
+ "reason": "error: RuntimeError: no reference motions/gemini_calib/reference_clear.json",
+ "total_s": 7.56
+}

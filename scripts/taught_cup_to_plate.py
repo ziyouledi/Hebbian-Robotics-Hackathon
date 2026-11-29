@@ -143,6 +143,37 @@ def run_gemini_calib(target, pose, max_mm=20.0, timeout=30.0):
         return "", f"gemini_calib failed: {e}"
 
 
+def reaim(o, xy):
+    """5-DOF: keep the approach's horizontal/vertical split but point it radially from the pan axis at xy."""
+    hz = math.hypot(o["approach"][0], o["approach"][1]); rx, ry = xy[0] - PAN[0], xy[1] - PAN[1]; rn = math.hypot(rx, ry)
+    return dict(o, approach=[hz * rx / rn, hz * ry / rn, o["approach"][2]])
+
+
+def run_clear_calib(max_mm=60.0, timeout=40.0):
+    """Gemini clear-cup shift vs the proven-scene reference -> (decision, (dx, dy), CALIB line). Never raises.
+    decision: APPLY | INPLACE | ABORT (cup not found / moved too far / error -> caller must NOT pick)."""
+    try:
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/gemini_calib.py"), "--target", "clear",
+                            "--apply-max-mm", f"{max_mm:g}", "--timeout", f"{timeout:g}"],
+                           capture_output=True, text=True, timeout=150, cwd=str(ROOT))
+        return parse_clear(r.stdout)
+    except Exception as e:  # noqa: BLE001
+        return "ABORT", (0.0, 0.0), f"clear calib failed: {e}"
+
+
+def parse_clear(stdout: str):
+    lines = [l for l in stdout.splitlines() if l.strip()]
+    calib = next((l for l in lines if l.startswith("CALIB")), "")
+    dec = next((l.split()[1] for l in lines if l.startswith("CLEAR_DECISION")), "ABORT")
+    flags = lines[-1][len("FLAGS"):].strip() if lines and lines[-1].startswith("FLAGS") else ""
+    sh = (0.0, 0.0)
+    for f in flags.split():
+        k, _, v = f.partition("=")
+        if k == "--clear-shift":
+            sh = tuple(float(q) for q in v.split(","))
+    return dec, sh, calib
+
+
 def log_selfcal(row):
     """Append a Gemini-estimate vs measured-grasp row (selfcal dataset)."""
     try:
@@ -235,6 +266,9 @@ def main():
     ap.add_argument("--lift-verify-px", type=float, default=3.0)
     ap.add_argument("--gemini", action="store_true", help="opt-in: Gemini absolute correction onto --grasp-pose before the run")
     ap.add_argument("--gemini-max-mm", type=float, default=20.0)
+    ap.add_argument("--lean", action="store_true", help="minimal waypoints: <=3 fine steps at the grasp and at the put-back")
+    ap.add_argument("--gemini-clear", action="store_true", help="opt-in: shift the pour pose by Gemini's clear-cup move")
+    ap.add_argument("--clear-max-mm", type=float, default=60.0)
     ap.add_argument("--strip-gate", action="store_true",
                     help="old wrist green-strip lift gate (off: misfires on the box's green lines, A22 343 px); log only")
     ap.add_argument("--doubt-shift-px", type=float, default=15.0, help="lift-test strip shift above this = doubtful grip")
@@ -283,6 +317,14 @@ def main():
         if not flags:
             log("GEMINI: no correction applied (SKIP / > cap / failed) -> taught pose")
     d, od = D["tool"]["position_mm"], D["tool"]["orientation"]
+    clear_info = None
+    if a.gemini_clear:                         # the clear cup moved -> pour pose follows it (no fallback: abort)
+        dec, sh, calib = run_clear_calib(a.clear_max_mm)
+        log(f"GEMINI CLEAR: {calib} -> {dec} shift {sh}")
+        clear_info = dict(decision=dec, shift=sh, calib=calib)
+        if dec in ("APPLY", "INPLACE") and any(sh):
+            d = [d[0] + sh[0], d[1] + sh[1], d[2]]; od = reaim(od, d)
+            log(f"pour pose follows the clear cup by {sh} -> {[round(v, 1) for v in d]}")
     if a.pour_left_mm:                         # gripper's LEFT at the pour pose = (-ay, ax) of its approach
         ax_, ay_ = od["approach"][0], od["approach"][1]; m_ = math.hypot(ax_, ay_)
         d = [d[0] - a.pour_left_mm * ay_ / m_, d[1] + a.pour_left_mm * ax_ / m_, d[2]]
@@ -301,10 +343,16 @@ def main():
     S = [g[0] - a.standoff_mm * ux, g[1] - a.standoff_mm * uy, g[2]]
     res = {"run": a.run, "result": None}
     try:
+        if clear_info:
+            res["clear"] = clear_info
+            if clear_info["decision"] not in ("APPLY", "INPLACE"):
+                raise Abort(f"clear cup not located / moved too far ({clear_info['decision']}): not picking")
         cur = pos()
         log(f"start {cur}; grasp {g}; standoff {[round(v, 1) for v in S]}; place {d}")
         # ---- previews (all before any motion)
         steps = [a.standoff_mm - 30.0] + [a.standoff_mm - 30.0 + 5.0 * k for k in range(1, 7)]   # 15, 20 ... 45
+        if a.lean:                   # 18:15 lead: one move to ~20 mm short, then <= 2 fine advance steps (+1 z-up)
+            steps = [a.standoff_mm - 20.0, a.standoff_mm - 10.0, a.standoff_mm]
         # user 17:42: keep the FINE grasp phase (advance steps, z loop to 2 mm, put-back steps); smooth the rest
         preview([S[0], S[1], 150.0], og, "standoff_high")
         preview(S, og, "standoff")
@@ -337,7 +385,7 @@ def main():
             # converge the MEASURED z to the taught z at the standoff (finish with an upward move)
             zc = g[2] if a.fine else g[2] + a.sag_ff
             got = move([S[0], S[1], zc], og, 8, "standoff")
-            for _ in range(4):
+            for _ in range(2 if a.lean else 4):
                 if abs(got[2] - g[2]) <= 1.5:
                     break
                 zc += g[2] - got[2]
@@ -345,7 +393,7 @@ def main():
             log(f"standoff measured {got}, cmd z {zc:.1f} (ff {zc - g[2]:+.1f})")
             for s_ in steps:
                 got = move([S[0] + s_ * ux, S[1] + s_ * uy, zc], og, 8 if s_ <= a.standoff_mm - 30 else 5, f"adv{s_:.0f}")
-            for _ in range(3):           # upward-only correction at the grasp (A21: 1 pass left it 4 mm low)
+            for _ in range(1 if a.lean else 3):           # upward-only correction at the grasp (A21: 1 pass left it 4 mm low)
                 if got[2] >= g[2] - 2.0:
                     break
                 zc += g[2] - got[2]
@@ -531,11 +579,11 @@ def main():
             else:                      # one lowering move to ~15 mm above the grasp, then <= 2 put-back steps
                 zcur = zt + 15.0
                 got = move([gx, gy, zcur], og, NS, "lower")
-            for k in range(10):          # down to the MEASURED grasp height (+1), floor 10 mm below the grasp cmd
+            for k in range(3 if a.lean else 10):   # down to the MEASURED grasp height (+1), floor 10 mm below the grasp cmd
                 prev = got
                 if got[2] <= z_grasp_meas + 1.0:
                     break
-                zcur = max(zt - 10.0, zcur - min(5.0, got[2] - z_grasp_meas))
+                zcur = max(zt - 10.0, zcur - min(10.0 if a.lean else 5.0, got[2] - z_grasp_meas))
                 try:
                     got = move([gx, gy, zcur], og, 4, f"putback{k}")
                 except Abort as e:       # A13: IK stall ~1 mm above the grasp z -> treat as placed (still at the spot)

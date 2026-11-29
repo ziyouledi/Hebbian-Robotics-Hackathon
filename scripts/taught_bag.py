@@ -77,6 +77,10 @@ def main():
     ap.add_argument("--max-low-mm", type=float, default=6.0, help="accept a grasp up to this far below the taught z (no up-correct)")
     ap.add_argument("--gemini", action="store_true", help="opt-in: Gemini absolute (+user_adjust) correction onto --grasp-pose")
     ap.add_argument("--gemini-max-mm", type=float, default=20.0)
+    ap.add_argument("--grasp-dz", type=float, default=0.0, help="shift the taught grasp z (retry: -3 per attempt)")
+    ap.add_argument("--lean", action="store_true", help="minimal waypoints: axis move to 20 mm short + <= 2 fine steps")
+    ap.add_argument("--gemini-clear", action="store_true", help="opt-in: shift the drop pose by Gemini's clear-cup move")
+    ap.add_argument("--clear-max-mm", type=float, default=60.0)
     ap.add_argument("--gemini-fallback-xy", default="", help="shift used when Gemini gives no correction, e.g. -16.5,-0.5")
     ap.add_argument("--grip-test", action="store_true", help="close, report, re-open IN PLACE and withdraw (no lift)")
     ap.add_argument("--fine", action="store_true", help="old fine-stepped motion (default: few key points, 17:36)")
@@ -92,7 +96,16 @@ def main():
     T.LOGF = open(out / "log.txt", "a")
     P = {p["pose"]: p for p in json.loads((ROOT / a.poses).read_text())["poses"]}
     B = P[a.grasp_pose]
-    b, ob = B["tool"]["position_mm"], B["tool"]["orientation"]
+    b, ob = list(B["tool"]["position_mm"]), B["tool"]["orientation"]
+    if a.grasp_dz:                              # autonomous retry after BAG_MISSED: grasp a bit lower
+        b[2] += a.grasp_dz
+    clear_sh = None
+    clear_info = None
+    if a.gemini_clear and a.drop_pose:          # the clear cup moved -> drop pose follows it (no fallback: abort)
+        dec, sh, calib = T.run_clear_calib(a.clear_max_mm)
+        log(f"GEMINI CLEAR: {calib} -> {dec} shift {sh}")
+        clear_info = dict(decision=dec, shift=sh, calib=calib)
+        clear_sh = sh if any(sh) else None
     gem = None
     if a.gemini and not (a.from_hold or a.resume_holding):   # opt-in Gemini (absolute + user_adjust) onto --grasp-pose
         flags, calib = T.run_gemini_calib("bag", a.grasp_pose, a.gemini_max_mm)
@@ -120,6 +133,10 @@ def main():
     lifts = [float(v) for v in a.lift_z.split(",")]
     res = {"run": a.run, "result": None}
     try:
+        if clear_info:
+            res["clear"] = clear_info
+            if clear_info["decision"] not in ("APPLY", "INPLACE"):
+                raise Abort(f"clear cup not located / moved too far ({clear_info['decision']}): not picking")
         cur = T.pos()
         log(f"start {cur}; bag_grasp {b} opening(taught) {B['gripper_opening']}")
         yaw = ob["jaw_yaw_degrees"]
@@ -138,6 +155,8 @@ def main():
         AX = ob["approach"]
         L = lambda t: [b[0] - t * AX[0], b[1] - t * AX[1], b[2] - t * AX[2]]   # back along the approach axis
         ax_steps = [a.axis * k / 5 for k in range(5, 0, -1)] if a.axis else []   # e.g. 75,60,45,30,15
+        if a.lean and a.axis:          # 18:15 lead: one axis move to 20 mm short, then <= 2 fine descent steps
+            ax_steps = [a.axis, 20.0]
         # user 17:42: keep the FINE grasp phase (axis entry steps, 5 mm descent loop); smooth transfers only
         if a.axis:   # bag_grasp2: the taught orientation is reachable only along its own approach line near the rack
             E = L(a.axis)
@@ -161,10 +180,19 @@ def main():
             T.preview(p_, o_, f"out{k}")
         if a.drop_pose:
             Dp = P[a.drop_pose]
-            T.preview(Dp["tool"]["position_mm"], Dp["tool"]["orientation"], "drop")
-        if a.drop_pose:
-            Dp = P[a.drop_pose]
             dp, od = Dp.get("commanded_mm") or Dp["tool"]["position_mm"], Dp["tool"]["orientation"]
+            if clear_sh:
+                dp = [dp[0] + clear_sh[0], dp[1] + clear_sh[1], dp[2]]; od = T.reaim(od, dp)
+                log(f"drop pose follows the clear cup by {clear_sh} -> {[round(v, 1) for v in dp]}")
+                try:
+                    T.preview(dp, od, "drop (shifted)")
+                except Abort:                  # 5-DOF reach: re-tilt the shifted drop until reachable
+                    for tilt in (35, 40, 45, 50, 55, 60):   # closest to the proven 30 first
+                        try:
+                            o_ = tilt_o(dp[0], dp[1], tilt, od["jaw_yaw_degrees"]); T.preview(dp, o_, f"drop tilt {tilt}")
+                            od = o_; log(f"drop orientation re-tilted to {tilt} deg"); break
+                        except Abort:
+                            continue
             yaw_d = od["jaw_yaw_degrees"]
             pre_d = ([dp[0], dp[1], dp[2] + 10.0], tilt_o(dp[0], dp[1], 50, yaw_d))
             T.preview(*pre_d, "pre drop (tilt 50)")
@@ -196,10 +224,10 @@ def main():
                 got = T.move([b[0], b[1], b[2] + a.hover_dz + a.sag_ff], ob, 10, "hover")
                 zc = b[2] + a.hover_dz + a.sag_ff
             zfloor = b[2] - 12.0
-            for k in range(20):
+            for k in range(2 if a.lean else 20):
                 if got[2] <= b[2] + 1.0:
                     break
-                zc = max(zfloor, zc - min(5.0, got[2] - b[2]))
+                zc = max(zfloor, zc - min(10.0 if a.lean else 5.0, got[2] - b[2]))
                 got = T.move([b[0], b[1], zc], ob, 4, f"down{k}")
                 if zc <= zfloor:
                     break

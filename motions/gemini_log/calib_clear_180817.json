@@ -1,0 +1,39 @@
+{
+ "target": "clear",
+ "ts": "180817",
+ "time": "2026-11-29 18:08:17",
+ "mode": "save-reference",
+ "model": "gemini-3.8-flash",
+ "pose": "bag_drop",
+ "frame": "/tmp/rua-agent/gemini_calib/bag_175442.jpg",
+ "now": {
+  "gemini_px": [
+   602.9,
+   404.6
+  ],
+  "calls": [
+   [
+    602.9,
+    404.6
+   ],
+   [
+    602.9,
+    406.1
+   ],
+   [
+    602.9,
+    404.6
+   ]
+  ],
+  "call_spread_px": 1.5,
+  "agree": true
+ },
+ "gemini_s": 10.93,
+ "decision": "REFERENCE",
+ "ref_px": [
+  602.9,
+  404.6
+ ],
+ "reason": "saved motions/gemini_calib/reference_clear.json",
+ "total_s": 10.95
+}

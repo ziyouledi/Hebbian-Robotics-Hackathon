@@ -1,17 +1,38 @@
 #!/bin/zsh
 # Full demo through the Gemini correction path (opt-in --gemini on both picks; demo_full.sh = the fixed-pose flow).
 # Bag: Gemini absolute (+user_adjust) onto bag_grasp2 -> drop into the clear cup; cup: Gemini rim/strip handle model
-# onto cup_grasp_a22 -> pour LEFT 120 at the clear cup -> put back. |shift| > 20 mm or no detection -> taught pose.
-# Usage: scripts/demo_gemini.sh <bag_run> <cup_run> [--dry-run]     e.g. scripts/demo_gemini.sh B12 A23
+# onto cup_grasp_a22 -> pour LEFT 120 at the clear cup -> put back. |shift| > cap or no detection -> taught pose.
+# Clear cup: Gemini vs motions/gemini_calib/reference_clear.json -> bag DROP + cup POUR follow it (abort if not found / >60 mm).
+# --lean: <=3 fine steps at each grasp and at the put-back. See docs/gemini_calibration.md.
+# Autonomous recovery (bounded): BAG_MISSED -> re-detect + 3 mm lower, <=2 retries; cup NO-GO close -> re-detect, <=2
+# retries; doubtful grip (carry drop) -> cup already put back by the script -> re-detect + re-grasp once.
+# Usage: scripts/demo_gemini.sh <bag_run> <cup_run> [--dry-run]     e.g. scripts/demo_gemini.sh B13 A24
 set -u
 cd "$(dirname "$0")/.."
-B=${1:-B12}; A=${2:-A23}; DRY=${3:-}
-.venv/bin/python scripts/taught_bag.py --run "$B" --gemini --gemini-fallback-xy=-16.5,-0.5 --grasp-pose bag_grasp2 --axis 75 --sag-ff 14 $DRY
-rb=$(python3 -c "import json;print(json.load(open('/tmp/rua-agent/taught/$B/result.json'))['result'])")
-echo "CHAIN: $B -> $rb"
-case "$rb" in BAG_DROPPED|DRY_OK) ;; *) echo "CHAIN ABORT: $B did not drop the bag ($rb); cup pour NOT started"; exit 1;; esac
+B=${1:-B13}; A=${2:-A24}; DRY=${3:-}
+res() { python3 -c "import json;print(json.load(open('/tmp/rua-agent/taught/$1/result.json'))['result'])"; }
+
+for k in 0 1 2; do
+  RB=$B; [ $k -gt 0 ] && RB=${B}r$k
+  .venv/bin/python scripts/taught_bag.py --run "$RB" --gemini --gemini-clear --lean --gemini-fallback-xy=-16.5,-0.5 \
+    --grasp-pose bag_grasp2 --axis 75 --sag-ff 14 --grasp-dz $(( -3 * k )) $DRY
+  rb=$(res $RB); echo "CHAIN: $RB -> $rb"
+  [ "$rb" = BAG_MISSED ] && { echo "RECOVERY: bag missed -> re-detect, grasp $(( 3 * (k + 1) )) mm lower"; sleep 2; continue; }
+  break
+done
+case "$rb" in BAG_DROPPED|DRY_OK) ;; *) echo "CHAIN ABORT: bag not dropped ($rb); cup pour NOT started"; exit 1;; esac
 sleep 3
-.venv/bin/python scripts/taught_cup_to_plate.py --run "$A" --gemini --gemini-max-mm 10 --grasp-pose cup_grasp_a22 --lift-test --pour-ccw 120 --pour-left-mm 20 $DRY
-ra=$(python3 -c "import json;print(json.load(open('/tmp/rua-agent/taught/$A/result.json'))['result'])")
-echo "CHAIN: $A -> $ra"
+
+doubt=0
+for k in 0 1 2 3; do
+  RA=$A; [ $k -gt 0 ] && RA=${A}r$k
+  .venv/bin/python scripts/taught_cup_to_plate.py --run "$RA" --gemini --gemini-clear --lean --gemini-max-mm 10 \
+    --grasp-pose cup_grasp_a22 --pour-ccw 120 --pour-left-mm 20 $DRY
+  ra=$(res $RA); echo "CHAIN: $RA -> $ra"
+  case "$ra" in
+    *NO-GO*) [ $k -lt 2 ] && { echo "RECOVERY: weak/empty cup close -> re-detect handle, retry"; sleep 2; continue; } ;;
+    NOT_POURED_DOUBTFUL_GRIP_RETURNED) [ $doubt -eq 0 ] && { doubt=1; echo "RECOVERY: doubtful grip, cup put back -> re-grasp once"; sleep 2; continue; } ;;
+  esac
+  break
+done
 [ "$ra" = POURED_AND_RETURNED ] || [ "$ra" = DRY_OK ]

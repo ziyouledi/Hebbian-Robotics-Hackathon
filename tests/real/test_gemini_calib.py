@@ -55,7 +55,7 @@ def test_measure_cup_with_fake_locate():
     m = gc.measure(None, "cup", loc, hsv=lambda img, g: (105.0, 203.0))
     assert m["agree"] and m["gemini_px"] == [100.0, 200.0] and m["hsv_px"] == [105.0, 203.0]
     m = gc.measure(None, "cup", loc, hsv=lambda img, g: (140.0, 200.0))
-    assert not m["agree"]
+    assert m["agree"] and not m["hsv_agree"]   # 17:59 user: green tag is log-only, Gemini decides
     assert "error" in gc.measure(None, "cup", lambda i, o: {}, hsv=None)
 
 

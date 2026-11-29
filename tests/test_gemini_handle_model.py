@@ -51,3 +51,26 @@ def test_release_dip_always_descends():
     assert T.release_dip_mm(0) == 10.0
     assert T.release_dip_mm(10.0) == 10.0
     assert T.release_dip_mm(6.0) == 6.0
+
+
+def test_clear_total_shift_rebases_on_center():
+    ref = dict(center_xy=[329.8, 19.9], proven_center_xy=[295.2, 12.5])
+    assert np.allclose(gc.clear_total_shift(ref, [0.0, 0.0]), [34.6, 7.4])
+    assert np.allclose(gc.clear_total_shift(ref, [5.0, -2.0]), [39.6, 5.4])
+    assert np.allclose(gc.clear_total_shift(dict(center_xy=[1, 2]), [3.0, 4.0]), [3.0, 4.0])
+
+
+def test_clear_decide_aborts_without_fallback():
+    assert gc.clear_decide([1.0, 1.0], True)[0] == "INPLACE"
+    assert gc.clear_decide([30.0, 10.0], True)[0] == "APPLY"
+    assert gc.clear_decide([70.0, 0.0], True)[0] == "ABORT"
+    assert gc.clear_decide([10.0, 0.0], False)[0] == "ABORT"
+
+
+def test_parse_clear_and_reaim():
+    T = _cup()
+    out = "CALIB clear px ...\nCLEAR_DECISION APPLY\nFLAGS --clear-shift=34.6,7.4\n"
+    assert T.parse_clear(out)[:2] == ("APPLY", (34.6, 7.4))
+    assert T.parse_clear("CALIB clear -> SKIP (error)\nFLAGS\n")[0] == "ABORT"
+    o = T.reaim({"approach": [1.0, 0.0, 0.0], "jaw_yaw_degrees": 0.0}, [38.8, 100.0])
+    assert np.allclose(o["approach"], [0.0, 1.0, 0.0])
