@@ -1,0 +1,36 @@
+{
+  "dataset": "LabPics Real Transparent Vessels (Zenodo 4736111, zero synthetic renders)",
+  "provenance": {
+    "cluster": "soc-cluster (NUS SoC Slurm)",
+    "training_job_id": 1220673,
+    "training_node": "xgpf9 (Tesla T4)",
+    "export_job_id": 1221181,
+    "export_node": "xgpe1 (NVIDIA TITAN RTX)",
+    "cluster_checkpoint_path": "/home/x/xiaox/data/hebbian-hackathon/artifacts/labpics_liquid/liquid_seg_best.pt",
+    "cluster_onnx_path": "/home/x/xiaox/data/hebbian-hackathon/artifacts/labpics_liquid/liquid_seg.onnx",
+    "cluster_metrics_path": "/home/x/xiaox/data/hebbian-hackathon/artifacts/labpics_liquid/labpics_liquid_metrics.json"
+  },
+  "train_real_images": 933,
+  "val_real_images": 279,
+  "architecture": "ResNet18LiquidUNet (1x3x256x256 -> 1x1x256x256)",
+  "epochs": 28,
+  "best": {
+    "epoch": 18,
+    "val_iou": 0.6387,
+    "val_dice": 0.7795,
+    "val_meniscus_mae_pct": 10.95,
+    "n_meniscus": 218
+  },
+  "lowest_meniscus_mae_epoch": {
+    "epoch": 10,
+    "val_iou": 0.6337,
+    "val_dice": 0.7758,
+    "val_meniscus_mae_pct": 9.49
+  },
+  "onnx_opset": 17,
+  "onnx_size_mb": 53.48,
+  "onnx_max_abs_diff": 3.814697265625e-06,
+  "opencv_dnn_max_abs_diff": 5.7220458984375e-06,
+  "local_mac_cpu_latency_ms": 24.25,
+  "local_mac_cpu_fps": 41.2
+}
