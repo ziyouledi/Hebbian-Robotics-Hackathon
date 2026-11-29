@@ -40,7 +40,17 @@ def test_fifo_one_at_a_time_and_positions():
 WATER = MenuItem(id="water", name="Water", description="", target_fill_ratio=None, aliases=())  # no steps
 
 
-def test_item_without_steps_skips_the_arm_and_failures_do_not_stop_the_worker():
+def test_item_without_steps_skips_the_arm():
+    calls = []
+    q = OrderQueue(lambda order: calls.append(order.item.id) or "ok").start()
+    o = q.submit(WATER, source="menu")
+    good = q.submit(MENU.get("teh_c"), source="menu")
+    assert wait(lambda: q.get(good.id)["status"] == "done")
+    assert q.get(o.id)["status"] == "done" and calls == ["teh_c"]
+    q.stop()
+
+
+def test_a_failed_order_pauses_the_queue_until_resume():
     calls = []
 
     def pour(order):
@@ -50,11 +60,26 @@ def test_item_without_steps_skips_the_arm_and_failures_do_not_stop_the_worker():
         return "ok"
 
     q = OrderQueue(pour).start()
-    o = q.submit(WATER, source="menu")
     bad = q.submit(MENU.get("teh_c"), source="menu")
-    good = q.submit(MENU.get("teh_c_more_milk"), source="menu")
-    assert wait(lambda: q.get(good.id)["status"] == "done")
-    assert q.get(o.id)["status"] == "done" and q.get(bad.id)["status"] == "failed"
+    nxt = q.submit(MENU.get("teh_c_more_milk"), source="menu")
+    assert wait(lambda: q.get(bad.id)["status"] == "failed")
     assert "gripper slipped" in q.get(bad.id)["result"]
-    assert calls == ["teh_c", "teh_c_more_milk"]  # the step-less item never reached the arm
+    time.sleep(0.3)  # the worker must not pick up the next order on its own
+    assert calls == ["teh_c"] and q.get(nxt.id)["status"] == "queued"
+    assert "gripper slipped" in q.snapshot()["paused"]
+    q.resume()
+    assert wait(lambda: q.get(nxt.id)["status"] == "done")
+    assert q.snapshot()["paused"] is None and calls == ["teh_c", "teh_c_more_milk"]
+    q.stop()
+
+
+def test_pause_holds_queued_orders_until_resume():
+    calls = []
+    q = OrderQueue(lambda order: calls.append(order.id) or "ok").start()
+    q.pause("emergency stop")
+    o = q.submit(MENU.get("teh_c"), source="menu")
+    time.sleep(0.3)
+    assert calls == [] and q.snapshot()["paused"] == "emergency stop"
+    q.resume()
+    assert wait(lambda: q.get(o.id)["status"] == "done")
     q.stop()

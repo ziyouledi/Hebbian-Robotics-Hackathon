@@ -79,6 +79,7 @@ def test_hud_runs_steps_in_order_and_stops_at_first_failure(monkeypatch):
 
     app.station_url, app.monitor, app.layout_path = None, SimpleNamespace(latest=None), None
     app._lock = threading.Lock()
+    app.halted = False
 
     text, err = asyncio.run(app._run_steps(list(MENU.get("teh_c").steps), label="t"))
     assert not err and ran == ["steep_tea_bag", "pour_milk_until"]

@@ -3,6 +3,9 @@
 Phones and the operator HUD both enqueue here; the worker makes one drink at a time by
 calling `executor(order)` (in production: the item's steps, e.g. steep_tea_bag then
 pour_milk_until, through the RUA station). Items with no steps complete without the arm.
+
+A failed order pauses the queue: the arm may have stopped mid-skill holding a tea bag or a
+scoop, so nothing else runs until the operator has checked it and calls `resume()`.
 """
 
 from __future__ import annotations
@@ -49,6 +52,7 @@ class OrderQueue:
         self._pending: deque[Order] = deque()
         self._all: dict[int, Order] = {}
         self._current: Order | None = None
+        self._paused: str | None = None  # why the worker is holding; None = running
         self._stop = False
         self._thread = threading.Thread(target=self._loop, name="order-worker", daemon=True)
 
@@ -59,6 +63,15 @@ class OrderQueue:
     def stop(self) -> None:
         with self._lock:
             self._stop = True
+            self._lock.notify_all()
+
+    def pause(self, reason: str) -> None:
+        with self._lock:
+            self._paused = reason
+
+    def resume(self) -> None:
+        with self._lock:
+            self._paused = None
             self._lock.notify_all()
 
     def submit(self, item: MenuItem, *, source: str, heard: str | None = None) -> Order:
@@ -80,6 +93,7 @@ class OrderQueue:
         with self._lock:
             return {
                 "making": self._current.public() if self._current else None,
+                "paused": self._paused,
                 "queued": [o.public(i) for i, o in enumerate(self._pending)],
             }
 
@@ -92,7 +106,7 @@ class OrderQueue:
     def _loop(self) -> None:
         while True:
             with self._lock:
-                while not self._pending and not self._stop:
+                while (not self._pending or self._paused is not None) and not self._stop:
                     self._lock.wait()
                 if self._stop:
                     return
@@ -110,3 +124,5 @@ class OrderQueue:
             with self._lock:
                 order.status, order.result = status, result
                 self._current = None
+                if status == "failed":
+                    self._paused = f"order #{order.id} {order.item.name} failed: {result}"

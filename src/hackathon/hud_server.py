@@ -92,6 +92,12 @@ INDEX_HTML = """<!doctype html>
     <div class="sub">Tip: Click Top-Left Cup Rim then Bottom-Right Cup Base on video to update CupROI.</div>
     <div class="status" id="statusBox">Idle.</div>
 
+    <div class="gauge" id="pausedPanel" style="display:none;border-color:#ef4444;">
+      <div style="font-weight:800;color:#ef4444;">STOPPED: nothing runs until you resume</div>
+      <div class="sub" id="pausedText" style="margin:6px 0 10px;word-break:break-word;"></div>
+      <button class="primary" style="width:100%;" onclick="fetch('/api/resume',{method:'POST'})">Arm checked, resume</button>
+    </div>
+
     <div class="gauge" id="cupPanel" style="display:none;border-color:#f59e0b;">
       <div class="sub">Next drink</div>
       <div id="cupText" style="font-size:22px;font-weight:800;margin:6px 0 10px;"></div>
@@ -162,6 +168,9 @@ setInterval(async () => {
     document.getElementById('fillBar').style.width = (s.fill_ratio ? Math.min(100, s.fill_ratio * 100) : 0) + '%';
     document.getElementById('modeText').textContent = `Mode: ${s.active_mode} | ${s.fps.toFixed(0)} FPS | valid=${s.valid}`;
     document.getElementById('statusBox').textContent = s.job_status;
+    const why = (s.orders && s.orders.paused) || (s.halted ? 'emergency stop' : null);
+    document.getElementById('pausedPanel').style.display = why ? '' : 'none';
+    if (why) document.getElementById('pausedText').textContent = why;
     const cp = document.getElementById('cupPanel');
     if (s.next_cup) {
       cp.style.display = '';
@@ -215,7 +224,8 @@ class BaristaHUDApp:
         self.order_url: str | None = None
         self.cup_ready = threading.Event()  # operator presses "Cup ready" after setting out the right cup
         self.next_cup: dict | None = None
-        self._last_failure: str | None = None  # kept on screen until the operator presses Cup ready again
+        # Set by STOP: the running order stops before its next step and nothing new starts until resume().
+        self.halted = False
 
     def pour_for_order(self, order: Order) -> str:
         """Order-queue executor: ask the operator for the right cup, wait for "Cup ready",
@@ -225,11 +235,6 @@ class BaristaHUDApp:
         with self._lock:
             self.next_cup = {"order_id": order.id, "drink": item.name, "cup": item.cup}
             self.job_status = f"Order #{order.id} {item.name}: put {cup} in place, then press Cup ready."
-            if self._last_failure:  # the next order's prompt must not hide that the arm stopped mid-skill
-                self.job_status = (
-                    f"PREVIOUS ORDER FAILED, check the arm and what it holds first ({self._last_failure}). "
-                    + self.job_status
-                )
         self.cup_ready.clear()
         self.cup_ready.wait()
         while True:
@@ -237,7 +242,6 @@ class BaristaHUDApp:
                 if not self._busy:
                     self._busy = True
                     self.next_cup = None
-                    self._last_failure = None
                     self.job_status = f"Making order #{order.id}: {item.name}"
                     break
             time.sleep(0.2)
@@ -245,8 +249,6 @@ class BaristaHUDApp:
             text, is_error = asyncio.run(self._run_steps(list(item.steps), label=f"order_{order.id}"))
             with self._lock:
                 self.job_status = f"Order #{order.id} {'FAILED' if is_error else 'done'}: {text}"
-                if is_error:
-                    self._last_failure = f"order #{order.id}: {text}"
             if is_error:
                 raise RuntimeError(text)
             return text
@@ -261,7 +263,7 @@ class BaristaHUDApp:
         direct_ratio: float | None = None,
     ) -> bool:
         with self._lock:
-            if self._busy:
+            if self._busy or self.halted:
                 return False
             self._busy = True
             self.job_status = f"Running: {prompt}"
@@ -368,6 +370,9 @@ class BaristaHUDApp:
                 done: list[str] = []
                 for i, step in enumerate(steps, 1):
                     with self._lock:
+                        if self.halted:
+                            done.append(f"halted by emergency stop before step {i} {step['tool']}")
+                            return f"step {i}/{len(steps)} {step['tool']} not run: " + " | ".join(done), True
                         self.job_status = f"{label} step {i}/{len(steps)}: {step['tool']}"
                     out = await tools.execute(
                         [RobotToolCall(call_id=f"{label}-{i}", name=step["tool"], arguments=dict(step.get("args", {})))]
@@ -377,15 +382,31 @@ class BaristaHUDApp:
                         return f"step {i}/{len(steps)} {step['tool']} failed: " + " | ".join(done), True
                 return " | ".join(done), False
 
+    def emergency_stop_local(self) -> None:
+        """Halt this process: no further steps or orders until resume()."""
+        with self._lock:
+            self.halted = True
+            self.job_status = "Emergency STOP sent! Check the arm, then press Resume."
+        if self.orders is not None:
+            self.orders.pause("emergency stop")
+
+    def resume(self) -> None:
+        """Operator has checked the arm (and what it holds) after a failure or STOP."""
+        with self._lock:
+            self.halted = False
+            self.job_status = "Resumed."
+        if self.orders is not None:
+            self.orders.resume()
+
     def emergency_stop(self) -> None:
+        self.emergency_stop_local()
+
         async def _stop() -> None:
             async with StationClient(self.station_url) as station:
                 arm_name = await station.resolve_arm_name(None)
                 await station.arm(arm_name).stop()
 
         threading.Thread(target=lambda: asyncio.run(_stop()), daemon=True).start()
-        with self._lock:
-            self.job_status = "Emergency STOP sent!"
 
     def update_roi(self, data: dict[str, Any]) -> dict[str, Any]:
         roi = CupROI(
@@ -459,6 +480,7 @@ def make_handler(app: BaristaHUDApp) -> type[BaseHTTPRequestHandler]:
                         "order_url": app.order_url,
                         "next_cup": app.next_cup,
                         "orders": app.orders.snapshot() if app.orders else None,
+                        "halted": app.halted,
                     }
                 )
             elif self.path == "/stream.mjpg":
@@ -497,6 +519,9 @@ def make_handler(app: BaristaHUDApp) -> type[BaseHTTPRequestHandler]:
                 self._send_json({"ok": True})
             elif self.path == "/api/cup-ready":
                 app.cup_ready.set()
+                self._send_json({"ok": True})
+            elif self.path == "/api/resume":
+                app.resume()
                 self._send_json({"ok": True})
             elif self.path == "/api/stop":
                 app.emergency_stop()

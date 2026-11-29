@@ -349,42 +349,69 @@ def test_pick_at_reports_a_stopped_sequence_as_an_error(layout, state, is_error)
 # --------------------------------------------------------------------------------- HUD --
 
 
-def test_hud_keeps_a_failed_order_on_screen_until_the_next_cup_ready():
+def test_emergency_stop_halts_the_running_order_before_its_next_step_and_pauses_the_queue():
+    import asyncio
+
     import hackathon.hud_server as hud
-    from hackathon.menu import load_menu
+    from hackathon.orders import OrderQueue
 
     app = hud.BaristaHUDApp(SimpleNamespace(latest=None), station_url=None, model="m", default_direct=True)
-    outcomes = iter([("step 1/2 steep_tea_bag failed: motion step 'approach tea bag' ended tripped", True), ("ok", False), ("ok", False)])
+    app.orders = OrderQueue(lambda order: "ok")
+    ran = []
 
-    async def run_steps(_steps, *, label):
-        return next(outcomes)
+    class FakeTools:
+        def __init__(self, *a, **k):
+            pass
 
-    app._run_steps = run_steps  # type: ignore[method-assign]
-    item = load_menu().get("teh_c")
+        async def execute(self, calls):
+            ran.append(calls[0].name)
+            app.halted = True  # operator hits STOP while the first step runs
+            return [SimpleNamespace(text=f"{calls[0].name} ran", is_error=False)]
 
-    def make(order_id):
-        errors = []
+    class FakeArm:
+        async def state(self):
+            return SimpleNamespace(mode=hud.ArmMode.holding)
 
-        def work():
-            try:
-                app.pour_for_order(SimpleNamespace(id=order_id, item=item))
-            except RuntimeError as exc:
-                errors.append(exc)
+    class FakeLease:
+        async def __aenter__(self):
+            return object()
 
-        thread = threading.Thread(target=work, daemon=True)
-        thread.start()
-        deadline = time.time() + 3
-        while "press Cup ready" not in app.job_status and time.time() < deadline:
-            time.sleep(0.005)
-        prompt = app.job_status
-        app.cup_ready.set()
-        thread.join(3)
-        return prompt, errors
+        async def __aexit__(self, *a):
+            return False
 
-    prompt, errors = make(1)
-    assert "PREVIOUS ORDER FAILED" not in prompt and errors and app.job_status.startswith("Order #1 FAILED")
-    prompt, errors = make(2)  # the next order's prompt used to overwrite the failure
-    assert prompt.startswith("PREVIOUS ORDER FAILED") and "approach tea bag" in prompt and "Order #2" in prompt
-    assert not errors and app.job_status == "Order #2 done: ok"
-    prompt, _ = make(3)
-    assert "PREVIOUS ORDER FAILED" not in prompt
+    class FakeStation:
+        def __init__(self, *_a):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def connect(self):
+            pass
+
+        async def resolve_arm_name(self, _):
+            return "arm"
+
+        def arm(self, _):
+            return FakeArm()
+
+        def holding_lease(self, *a, **k):
+            return FakeLease()
+
+    hud.StationClient, orig_sc = FakeStation, hud.StationClient
+    hud.HackathonRobotTools, orig_t = FakeTools, hud.HackathonRobotTools
+    try:
+        steps = [{"tool": "steep_tea_bag", "args": {}}, {"tool": "pour_milk_until", "args": {"target_fill_ratio": 0.7}}]
+        text, err = asyncio.run(app._run_steps(steps, label="o"))
+    finally:
+        hud.StationClient, hud.HackathonRobotTools = orig_sc, orig_t
+    assert err and ran == ["steep_tea_bag"] and "emergency stop" in text  # milk never poured
+
+    app.emergency_stop_local()
+    assert app.halted and app.orders.snapshot()["paused"] == "emergency stop"
+    assert app.trigger_order("make tea", None) is False  # HUD commands refused while halted
+    app.resume()
+    assert not app.halted and app.orders.snapshot()["paused"] is None
