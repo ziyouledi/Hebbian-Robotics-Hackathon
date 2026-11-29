@@ -34,8 +34,8 @@ sleep 3
 doubt=0
 for k in 0 1 2 3; do
   RA=$A; [ $k -gt 0 ] && RA=${A}r$k
-  .venv/bin/python scripts/taught_cup_to_plate.py --run "$RA" --gemini --gemini-clear --lean --gemini-max-mm 10 \
-    --grasp-pose cup_grasp_a22 --pour-ccw 120 --pour-left-mm 20 $DRY
+  .venv/bin/python scripts/taught_cup_to_plate.py --run "$RA" --gemini --gemini-clear --lean --gemini-max-mm ${CUP_CAP:-20} \
+    --grasp-pose cup_grasp_a22 --pour-ccw 120 --pour-left-mm 20 --pour-adjust-fwd 40 --pour-adjust-left 20 --upright-check $DRY
   ra=$(res $RA); echo "CHAIN: $RA -> $ra"
   case "$ra" in
     *NO-GO*) [ $k -lt 2 ] && { echo "RECOVERY: weak/empty cup close -> re-detect handle, retry"; sleep 2; continue; } ;;

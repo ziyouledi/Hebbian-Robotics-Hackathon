@@ -98,6 +98,7 @@ def move_joints(j, speed, tag=""):
 
 FS, NS = 12, 8
 FE = 20
+CLEAR_PROVEN_CENTER = (295.2, 12.5)   # clear-cup centre when cup_on_plate (+left 20) / bag_drop were proven (A10-A23, B5-B12)
 OPEN_GUARD = {"held": False, "xy": None, "zmax": None}   # user HARD RULE: once a cup is held, open ONLY at the put-back spot
 
 
@@ -158,6 +159,29 @@ def reaim(o, xy):
     """5-DOF: keep the approach's horizontal/vertical split but point it radially from the pan axis at xy."""
     hz = math.hypot(o["approach"][0], o["approach"][1]); rx, ry = xy[0] - PAN[0], xy[1] - PAN[1]; rn = math.hypot(rx, ry)
     return dict(o, approach=[hz * rx / rn, hz * ry / rn, o["approach"][2]])
+
+
+def follow_target(p0, c0, c1, pan=PAN, iters=8):
+    """Pour pose that keeps the clear cup at the SAME place in the gripper frame (forward/left of the radial approach).
+    A26 lesson: translating the proven pose and re-aiming radially rotates the held cup about the tool point (~10 deg
+    -> ~10 mm at the spout) -> spill / clear cup knocked. Solve p1 = c1 - f*u(p1) - l*left(p1) by fixed point."""
+    def frame(p):
+        ux, uy = p[0] - pan[0], p[1] - pan[1]; n = math.hypot(ux, uy); ux, uy = ux / n, uy / n
+        return (ux, uy), (-uy, ux)
+    (ux, uy), (lx, ly) = frame(p0)
+    dx, dy = c0[0] - p0[0], c0[1] - p0[1]
+    f, l = dx * ux + dy * uy, dx * lx + dy * ly
+    p = [p0[0] + c1[0] - c0[0], p0[1] + c1[1] - c0[1]]
+    for _ in range(iters):
+        (ux, uy), (lx, ly) = frame(p)
+        p = [c1[0] - f * ux - l * lx, c1[1] - f * uy - l * ly]
+    return [p[0], p[1]] + list(p0[2:])
+
+
+def pour_adjust(p, fwd, left, pan=PAN):
+    """Shift a pose fwd/left in its own radial gripper frame (fwd = away from the pan axis)."""
+    ux, uy = p[0] - pan[0], p[1] - pan[1]; n = math.hypot(ux, uy); ux, uy = ux / n, uy / n
+    return [p[0] + fwd * ux - left * uy, p[1] + fwd * uy + left * ux] + list(p[2:])
 
 
 def run_clear_calib(max_mm=60.0, timeout=40.0):
@@ -235,6 +259,27 @@ def cup_shift_px(before, after, roi=(560, 40, 760, 220)):
     return float(np.hypot(*(out[1] - out[0])))
 
 
+def cup_upright(before, after, roi=(560, 40, 760, 220)):
+    """Black cup still upright in its spot? Dark-blob area ratio and centroid shift vs the pre-run overview.
+    -> (True|False|None, reason). None = no frames (check skipped)."""
+    import cv2
+    import numpy as np
+    st_ = []
+    for f in (before, after):
+        im = None if f is None else cv2.imread(str(f))
+        if im is None:
+            return None, "no overview frame"
+        x0, y0, x1, y1 = roi
+        m = (cv2.cvtColor(im[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY) < 70).astype(np.uint8)
+        n, _, s, c = cv2.connectedComponentsWithStats(m)
+        if n < 2:
+            return False, "no dark cup blob"
+        i = 1 + int(np.argmax(s[1:, 4])); st_.append((s[i, 4], c[i]))
+    r = st_[1][0] / max(1, st_[0][0]); sh = float(np.hypot(*(st_[1][1] - st_[0][1])))
+    ok = 0.6 <= r <= 1.6 and sh <= 25.0
+    return ok, f"area ratio {r:.2f}, centroid shift {sh:.1f} px -> {'upright' if ok else 'NOT upright'}"
+
+
 def green_c(path):
     """Green strip centroid in a wrist frame (px) or None."""
     import cv2
@@ -278,6 +323,11 @@ def main():
     ap.add_argument("--gemini", action="store_true", help="opt-in: Gemini absolute correction onto --grasp-pose before the run")
     ap.add_argument("--gemini-max-mm", type=float, default=20.0)
     ap.add_argument("--lean", action="store_true", help="minimal waypoints: <=3 fine steps at the grasp and at the put-back")
+    ap.add_argument("--pour-adjust-fwd", type=float, default=0.0, help="extra pour shift forward (gripper frame, mm)")
+    ap.add_argument("--pour-adjust-left", type=float, default=0.0, help="extra pour shift left (gripper frame, mm)")
+    ap.add_argument("--pour-slow-start", type=float, default=30.0, help="first N deg of the roll at --pour-slow-speed (0 = off)")
+    ap.add_argument("--pour-slow-speed", type=float, default=6.0)
+    ap.add_argument("--upright-check", action="store_true", help="overview check that the black cup is upright after the put-back")
     ap.add_argument("--gemini-clear", action="store_true", help="opt-in: shift the pour pose by Gemini's clear-cup move")
     ap.add_argument("--clear-max-mm", type=float, default=60.0)
     ap.add_argument("--strip-gate", action="store_true",
@@ -329,13 +379,13 @@ def main():
             log("GEMINI: no correction applied (SKIP / > cap / failed) -> taught pose")
     d, od = D["tool"]["position_mm"], D["tool"]["orientation"]
     clear_info = None
+    clear_follow = None
     if a.gemini_clear:                         # the clear cup moved -> pour pose follows it (no fallback: abort)
         dec, sh, calib = run_clear_calib(a.clear_max_mm)
         log(f"GEMINI CLEAR: {calib} -> {dec} shift {sh}")
         clear_info = dict(decision=dec, shift=sh, calib=calib)
         if dec in ("APPLY", "INPLACE") and any(sh):
-            d = [d[0] + sh[0], d[1] + sh[1], d[2]]; od = reaim(od, d)
-            log(f"pour pose follows the clear cup by {sh} -> {[round(v, 1) for v in d]}")
+            clear_follow = sh                   # applied after the pour-left (proven pose = taught + left), see below
     if a.pour_left_mm:                         # gripper's LEFT at the pour pose = (-ay, ax) of its approach
         ax_, ay_ = od["approach"][0], od["approach"][1]; m_ = math.hypot(ax_, ay_)
         d = [d[0] - a.pour_left_mm * ay_ / m_, d[1] + a.pour_left_mm * ax_ / m_, d[2]]
@@ -343,6 +393,14 @@ def main():
         hz = math.hypot(*od["approach"][:2]); rx_, ry_ = d[0] - PAN[0], d[1] - PAN[1]; rn_ = math.hypot(rx_, ry_)
         od = dict(od, approach=[hz * rx_ / rn_, hz * ry_ / rn_, od["approach"][2]])
         log(f"pour pose shifted {a.pour_left_mm} mm to the gripper's left -> {[round(v, 1) for v in d]}, approach {od['approach']}")
+    if clear_follow:                           # keep the clear cup fixed in the gripper frame (not a plain translation)
+        c0 = CLEAR_PROVEN_CENTER; c1 = [c0[0] + clear_follow[0], c0[1] + clear_follow[1]]
+        d_plain = [d[0] + clear_follow[0], d[1] + clear_follow[1]]
+        d = follow_target(d, c0, c1); od = reaim(od, d)
+        if a.pour_adjust_fwd or a.pour_adjust_left:   # A26: sugar landed ~5-6 cm short + ~2.5 cm right -> measured miss
+            d = pour_adjust(d, a.pour_adjust_fwd, a.pour_adjust_left); od = reaim(od, d)
+        log(f"pour pose follows the clear cup {c0} -> {[round(v, 1) for v in c1]}: {[round(v, 1) for v in d]} "
+            f"(plain translation would be {[round(v, 1) for v in d_plain]}), approach {[round(v, 4) for v in od['approach']]}")
     ux, uy = g[0] - PAN[0], g[1] - PAN[1]; n = math.hypot(ux, uy); ux, uy = ux / n, uy / n
     if a.shift_right_mm or a.deeper_mm:
         rx, ry = uy, -ux                       # gripper's RIGHT facing the advance direction
@@ -384,6 +442,8 @@ def main():
             log("dry run: previews only")
             res["result"] = "DRY_OK"
             return
+        if a.upright_check:              # pre-run overview for the after-put-back upright check
+            res["ov_start"] = ov_grab(out / "ov_start.jpg")
         # ---- standoff
         gx, gy = g[0], g[1]          # COMMANDED grasp XY
         if not a.from_grasp:
@@ -542,6 +602,8 @@ def main():
             doubt = is_doubtful(o1_, o_ref, sh_ if a.strip_gate else 0.0, res.get("lift_verified"), a.doubt_drop, a.doubt_open, a.doubt_shift_px)
             if not a.fine:             # one continuous roll 0 -> pour_ccw, opening read at the end; one continuous unroll
                 targets = [float(a.pour_ccw)]
+                if a.pour_slow_start and abs(a.pour_ccw) > a.pour_slow_start:   # A26 early spill: first 30 deg slow
+                    targets = [math.copysign(a.pour_slow_start, a.pour_ccw), float(a.pour_ccw)]
             if doubt:                  # A20: grip looked off (wide close / big lift shift) -> do NOT roll; carry back, put down
                 H("camera", "snapshot", "--out", str(out / "wrist_doubt.jpg"), "wrist")
                 log(f"PHASE: DOUBTFUL GRIP (carry drop {drop_:.4f} > {a.doubt_drop}, close {o1_:.4f}, lift shift {sh_:.1f} px, "
@@ -553,13 +615,14 @@ def main():
             while k < len(targets):
                 dk = targets[k]
                 J = list(J0); J[4] = J0[4] + dk
-                move_joints(J, a.pour_speed, f"roll {dk:+.0f}")
+                move_joints(J, a.pour_slow_speed if (k == 0 and len(targets) > 1 and a.pour_slow_start) else a.pour_speed,
+                            f"roll {dk:+.0f}")
                 jm = st()["measured_joints_degrees"]
                 o = opening()
                 rolls.append(jm[4] - J0[4])
                 log(f"  pour step {k + 1}: roll target {dk:+.1f}, MEASURED roll delta {jm[4] - J0[4]:+.1f} (roll {jm[4]:.1f}), opening {o:.4f}")
                 done = k + 1
-                if k == 0 and len(targets) > 1:
+                if k == 0 and len(targets) > 1 and not a.pour_slow_start:
                     log(f"PHASE: first pour step done ({dk:+.0f} deg roll); pausing {a.first_pause:g} s")
                     time.sleep(a.first_pause)
                 if o < a.pour_min_open or o_ref - o > a.pour_max_drop:   # absolute rule (A15: 0.0292 was still firm)
@@ -607,6 +670,7 @@ def main():
             gripper(a.open)
             time.sleep(0.5)
             # user: open -> ~5 mm down slowly (stop on contact) -> straight back 40 mm along the approach -> then up
+            H("camera", "snapshot", "--out", str(out / "wrist_open.jpg"), "wrist")
             dip = release_dip_mm(a.dip_mm)
             zd = zcur - dip
             try:
@@ -616,8 +680,20 @@ def main():
                 zd = pos()[2] + (zcur - got[2])
             hz = math.hypot(og["approach"][0], og["approach"][1])
             bx, by = gx - 40.0 * og["approach"][0] / hz, gy - 40.0 * og["approach"][1] / hz
-            move([bx, by, zd], og, 5, "withdraw 40 along approach")
+            H("camera", "snapshot", "--out", str(out / "wrist_dip.jpg"), "wrist")
+            move([bx, by, zd + 5.0], og, 5, "withdraw 40 along approach (+5 rise)")
+            H("camera", "snapshot", "--out", str(out / "wrist_withdrawn.jpg"), "wrist")
             move([bx, by, 150.0], og, FE, "retreat up")
+            if a.upright_check:              # A26: black cup tipped at the put-back -> verify on the overview, stop the chain
+                ova = ov_grab(out / "ov_after_putback.jpg")
+                ok, why = cup_upright(res.get("ov_start"), ova)
+                res["upright_check"] = why
+                log(f"UPRIGHT CHECK (overview): {why}")
+                if ok is False:
+                    res["result"] = "CUP_NOT_UPRIGHT_AFTER_PUTBACK"
+                    return
+            if res.get("result") == "CUP_NOT_UPRIGHT_AFTER_PUTBACK":
+                return
             res["result"] = ("NOT_POURED_DOUBTFUL_GRIP_RETURNED" if not targets else
                              "POURED_AND_RETURNED" if done == len(targets) else "POUR_INCOMPLETE_RETURNED")
             return

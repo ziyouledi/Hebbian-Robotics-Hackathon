@@ -82,3 +82,38 @@ def test_pink_centroid_synthetic():
     cv2.circle(img, (600, 450), 90, (180, 60, 255), -1)   # BGR pink
     c = gc.pink_centroid(img)
     assert c is not None and abs(c[0] - 600) < 2 and abs(c[1] - 450) < 2
+
+
+def test_follow_target_keeps_gripper_frame():
+    import math
+    T = _cup()
+    p0, c0 = [252.9, 5.1, 198.8], (295.2, 12.5)
+    c1 = (349.2, 60.9)
+    p1 = T.follow_target(p0, c0, c1)
+
+    def rel(p, c):
+        ux, uy = p[0] - 38.8, p[1]; n = math.hypot(ux, uy); ux, uy = ux / n, uy / n
+        dx, dy = c[0] - p[0], c[1] - p[1]
+        return dx * ux + dy * uy, -dx * uy + dy * ux
+    assert np.allclose(rel(p1, c1), rel(p0, c0), atol=0.2)
+    assert p1[2] == 198.8
+    assert np.allclose(T.follow_target(p0, c0, c0)[:2], p0[:2], atol=1e-6)
+
+
+def test_pour_adjust_gripper_frame():
+    T = _cup()
+    p = T.pour_adjust([138.8, 0.0, 200.0], 40.0, 20.0)      # radial = +x -> fwd +x, left +y
+    assert np.allclose(p, [178.8, 20.0, 200.0])
+
+
+def test_cup_upright_synthetic(tmp_path):
+    import cv2
+    T = _cup()
+    a = np.full((720, 1280, 3), 230, np.uint8); cv2.circle(a, (650, 120), 40, (20, 20, 20), -1)
+    b = a.copy()
+    c = np.full((720, 1280, 3), 230, np.uint8); cv2.ellipse(c, (700, 180), (70, 25), 30, 0, 360, (20, 20, 20), -1)
+    for n, im in (("a", a), ("b", b), ("c", c)):
+        cv2.imwrite(str(tmp_path / f"{n}.jpg"), im)
+    assert T.cup_upright(tmp_path / "a.jpg", tmp_path / "b.jpg")[0] is True
+    assert T.cup_upright(tmp_path / "a.jpg", tmp_path / "c.jpg")[0] is False
+    assert T.cup_upright(None, tmp_path / "b.jpg")[0] is None
