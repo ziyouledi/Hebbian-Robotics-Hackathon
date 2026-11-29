@@ -23,6 +23,9 @@ sim = [
 vision = [
     "opencv-python-headless>=4.10",
 ]
+remote = [  # milk level from the camera Mac over LiveKit: --level-camera livekit:<creds.json>
+    "livekit>=1.3",
+]
 order = [  # phone ordering: hud_server --order-port, order_server
     "aiohttp>=3.9",
     "websockets>=13",

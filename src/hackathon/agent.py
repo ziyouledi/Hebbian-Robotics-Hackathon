@@ -27,6 +27,16 @@ class Continuation(TypedDict, total=False):
 def build_liquid_monitor_from_layout(
     camera_source: int | str, layout_path: Path = DEFAULT_LAYOUT_PATH
 ) -> LiquidLevelMonitor:
+    if isinstance(camera_source, str) and camera_source.startswith("livekit:"):
+        # Reading arrives as data packets in the station's LiveKit room (see remote_level.py).
+        from hackathon.remote_level import LiveKitLevelMonitor
+
+        return LiveKitLevelMonitor(camera_source.split(":", 1)[1])  # type: ignore[return-value]
+    if isinstance(camera_source, str) and camera_source.startswith(("http://", "https://")):
+        # The side camera is on another machine running scripts/milk_level_live.py (see remote_level.py).
+        from hackathon.remote_level import RemoteLevelMonitor
+
+        return RemoteLevelMonitor(camera_source)  # type: ignore[return-value]
     layout = json.loads(layout_path.read_text()) if layout_path.is_file() else {}
     roi_cfg = layout.get("cup_roi", {})
     roi = CupROI(

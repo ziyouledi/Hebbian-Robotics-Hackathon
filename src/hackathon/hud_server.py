@@ -829,7 +829,8 @@ def main() -> None:
     parser.add_argument(
         "--level-camera",
         default="0",
-        help="macOS camera name (preferred; indices shift on replug), OpenCV index, or video path.",
+        help="macOS camera name (preferred; indices shift on replug), OpenCV index, video path, or the "
+        "http://<ip>:8082 URL of a Mac running scripts/milk_level_live.py (camera on another machine).",
     )
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--server", default=None, help="RUA station URL override.")
