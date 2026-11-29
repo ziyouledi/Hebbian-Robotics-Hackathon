@@ -52,7 +52,7 @@ def test_phone_page_and_menu(server):
 
 def test_menu_order_then_status(server):
     status, o = call(server + "/api/menu-order", {"menu_id": "teh_c_less_milk"})
-    assert status == 200 and o["item"]["target_fill_ratio"] == 0.55
+    assert status == 200 and o["item"]["target_fill_ratio"] == MENU.get("teh_c_less_milk").target_fill_ratio
     status, again = call(server + f"/api/order/{o['order_id']}")
     assert status == 200 and again["order_id"] == o["order_id"]
 

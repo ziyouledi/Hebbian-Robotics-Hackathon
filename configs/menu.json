@@ -32,7 +32,7 @@
       "description": "Tea with a little milk",
       "base": "tea",
       "cup": "water",
-      "target_fill_ratio": 0.55,
+      "target_fill_ratio": 0.6,
       "steps": [
         {
           "tool": "steep_tea_bag",
@@ -43,7 +43,7 @@
         {
           "tool": "pour_milk_until",
           "args": {
-            "target_fill_ratio": 0.55
+            "target_fill_ratio": 0.6
           }
         }
       ],
@@ -142,7 +142,7 @@
       "description": "Coffee with a little milk",
       "base": "coffee",
       "cup": "water",
-      "target_fill_ratio": 0.55,
+      "target_fill_ratio": 0.6,
       "steps": [
         {
           "tool": "steep_tea_bag",
@@ -154,7 +154,7 @@
         {
           "tool": "pour_milk_until",
           "args": {
-            "target_fill_ratio": 0.55
+            "target_fill_ratio": 0.6
           }
         }
       ],
