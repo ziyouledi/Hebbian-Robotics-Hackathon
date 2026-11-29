@@ -96,3 +96,10 @@ def test_live_view_endpoint_unconfigured_and_configured(server, monkeypatch):
     assert data["labels"] == {"overview-2": "Overview", "action4": "Cup Cam"}
     assert len(data["token"].split(".")) == 3
     assert "supersecret456" not in json.dumps(data)
+
+
+def test_qr_svg_is_valid_standalone_svg():
+    from hackathon.order_server import qr_svg
+
+    svg = qr_svg("https://example.trycloudflare.com/order")
+    assert 'xmlns="http://www.w3.org/2000/svg"' in svg

@@ -308,9 +308,12 @@ def start_tunnel(port: int, timeout_s: float = 30.0) -> tuple[subprocess.Popen, 
 
 
 def qr_svg(url: str) -> str:
+    import io
     import segno
 
-    return segno.make(url, error="m").svg_inline(scale=8, dark="#0d1117", light="#ffffff")
+    buf = io.BytesIO()
+    segno.make(url, error="m").save(buf, kind="svg", scale=8, dark="#221813", light="#ffffff")
+    return buf.getvalue().decode("utf-8")
 
 
 PHONE_HTML = r"""<!doctype html>
