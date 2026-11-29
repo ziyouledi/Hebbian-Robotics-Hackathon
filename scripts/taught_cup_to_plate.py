@@ -150,6 +150,8 @@ def main():
     ap.add_argument("--dip-mm", type=float, default=5.0, help="after the release, dip this far before withdrawing (0 = none)")
     ap.add_argument("--fine", action="store_true", help="old fine-stepped motion (default: few key points, 17:36)")
     ap.add_argument("--sag-ff", type=float, default=9.0, help="z feed-forward at the standoff (smooth mode)")
+    ap.add_argument("--doubt-open", type=float, default=0.035, help="close opening above this = doubtful grip (no roll)")
+    ap.add_argument("--doubt-shift-px", type=float, default=15.0, help="lift-test strip shift above this = doubtful grip")
     ap.add_argument("--grasp-pose", default="cup_grasp", help="pose name in poses.json (cup_grasp_a10 = A10 spot, no shift flags)")
     ap.add_argument("--pour-left-mm", type=float, default=0.0, help="shift the pour pose along the gripper's left")
     ap.add_argument("--min-grip", type=float, default=0.018, help="weak-grip gate: opening after the close")
@@ -203,8 +205,7 @@ def main():
         log(f"start {cur}; grasp {g}; standoff {[round(v, 1) for v in S]}; place {d}")
         # ---- previews (all before any motion)
         steps = [a.standoff_mm - 30.0] + [a.standoff_mm - 30.0 + 5.0 * k for k in range(1, 7)]   # 15, 20 ... 45
-        if not a.fine:                 # user 17:36: fewer waypoints -> 2 advance steps within the last ~30 mm
-            steps = [a.standoff_mm - 20.0, a.standoff_mm]
+        # user 17:42: keep the FINE grasp phase (advance steps, z loop to 2 mm, put-back steps); smooth the rest
         preview([S[0], S[1], 150.0], og, "standoff_high")
         preview(S, og, "standoff")
         for s in steps:
@@ -236,7 +237,7 @@ def main():
             # converge the MEASURED z to the taught z at the standoff (finish with an upward move)
             zc = g[2] if a.fine else g[2] + a.sag_ff
             got = move([S[0], S[1], zc], og, 8, "standoff")
-            for _ in range(4 if a.fine else 1):
+            for _ in range(4):
                 if abs(got[2] - g[2]) <= 1.5:
                     break
                 zc += g[2] - got[2]
@@ -244,7 +245,7 @@ def main():
             log(f"standoff measured {got}, cmd z {zc:.1f} (ff {zc - g[2]:+.1f})")
             for s_ in steps:
                 got = move([S[0] + s_ * ux, S[1] + s_ * uy, zc], og, 8 if s_ <= a.standoff_mm - 30 else 5, f"adv{s_:.0f}")
-            for _ in range(3 if a.fine else 1):           # upward-only correction at the grasp
+            for _ in range(3):           # upward-only correction at the grasp (A21: 1 pass left it 4 mm low)
                 if got[2] >= g[2] - 2.0:
                     break
                 zc += g[2] - got[2]
@@ -351,8 +352,16 @@ def main():
             done = 0
             rolls = []
             targets = [a.pour_ccw * k / n_ for k in range(1, n_ + 1)]
+            o1_ = res.get("close_opening") or 0.0; sh_ = res.get("lift_test_shift_px") or 0.0
+            doubt = o1_ > a.doubt_open or sh_ > a.doubt_shift_px
             if not a.fine:             # one continuous roll 0 -> pour_ccw, opening read at the end; one continuous unroll
                 targets = [float(a.pour_ccw)]
+            if doubt:                  # A20: grip looked off (wide close / big lift shift) -> do NOT roll; carry back, put down
+                H("camera", "snapshot", "--out", str(out / "wrist_doubt.jpg"), "wrist")
+                log(f"PHASE: DOUBTFUL GRIP (close {o1_:.4f} > {a.doubt_open} or lift shift {sh_:.1f} px > {a.doubt_shift_px}) "
+                    f"-> NOT pouring; carrying back to put down")
+                targets = []
+                res["pour_skipped"] = "doubtful grip"
             k = 0
             while k < len(targets):
                 dk = targets[k]
@@ -394,11 +403,11 @@ def main():
             else:                      # one lowering move to ~15 mm above the grasp, then <= 2 put-back steps
                 zcur = zt + 15.0
                 got = move([gx, gy, zcur], og, NS, "lower")
-            for k in range(10 if a.fine else 2):          # down to the MEASURED grasp height (+1), floor 10 mm below the grasp cmd
+            for k in range(10):          # down to the MEASURED grasp height (+1), floor 10 mm below the grasp cmd
                 prev = got
                 if got[2] <= z_grasp_meas + 1.0:
                     break
-                zcur = max(zt - 10.0, zcur - (min(5.0, got[2] - z_grasp_meas) if a.fine else (got[2] - z_grasp_meas)))
+                zcur = max(zt - 10.0, zcur - min(5.0, got[2] - z_grasp_meas))
                 try:
                     got = move([gx, gy, zcur], og, 4, f"putback{k}")
                 except Abort as e:       # A13: IK stall ~1 mm above the grasp z -> treat as placed (still at the spot)
@@ -422,7 +431,8 @@ def main():
             bx, by = gx - 40.0 * og["approach"][0] / hz, gy - 40.0 * og["approach"][1] / hz
             move([bx, by, zd], og, 5, "withdraw 40 along approach")
             move([bx, by, 150.0], og, FE, "retreat up")
-            res["result"] = "POURED_AND_RETURNED" if done == len(targets) else "POUR_INCOMPLETE_RETURNED"
+            res["result"] = ("NOT_POURED_DOUBTFUL_GRIP_RETURNED" if not targets else
+                             "POURED_AND_RETURNED" if done == len(targets) else "POUR_INCOMPLETE_RETURNED")
             return
         # ---- stepped descent from the taught height
         zc = d[2] + sag

@@ -117,8 +117,7 @@ def main():
         AX = ob["approach"]
         L = lambda t: [b[0] - t * AX[0], b[1] - t * AX[1], b[2] - t * AX[2]]   # back along the approach axis
         ax_steps = [a.axis * k / 5 for k in range(5, 0, -1)] if a.axis else []   # e.g. 75,60,45,30,15
-        if a.axis and not a.fine:      # user 17:36: few key points - axis entry/exit in 2 steps (75, 30)
-            ax_steps = [a.axis, 30.0]
+        # user 17:42: keep the FINE grasp phase (axis entry steps, 5 mm descent loop); smooth transfers only
         if a.axis:   # bag_grasp2: the taught orientation is reachable only along its own approach line near the rack
             E = L(a.axis)
             tin = [([E[0], E[1], 150.0], tilt_o(E[0], E[1], 60, yaw)), ([E[0], E[1], 135.0], tilt_o(E[0], E[1], 40, yaw))]
@@ -176,10 +175,10 @@ def main():
                 got = T.move([b[0], b[1], b[2] + a.hover_dz + a.sag_ff], ob, 10, "hover")
                 zc = b[2] + a.hover_dz + a.sag_ff
             zfloor = b[2] - 12.0
-            for k in range(20 if a.fine else 2):
+            for k in range(20):
                 if got[2] <= b[2] + 1.0:
                     break
-                zc = max(zfloor, zc - (min(5.0, got[2] - b[2]) if a.fine else (got[2] - b[2])))
+                zc = max(zfloor, zc - min(5.0, got[2] - b[2]))
                 got = T.move([b[0], b[1], zc], ob, 4, f"down{k}")
                 if zc <= zfloor:
                     break
