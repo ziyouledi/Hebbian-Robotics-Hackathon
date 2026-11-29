@@ -75,3 +75,24 @@ def test_rejects_bad_input(server):
 def test_operator_routes_do_not_exist_on_the_order_port(server, path):
     assert call(server + path)[0] == 404
     assert call(server + path, {"x": 1})[0] == 404
+
+
+def test_live_view_endpoint_unconfigured_and_configured(server, monkeypatch):
+    for k in ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "HEBBIAN_LIVEKIT_ROOM", "LIVEKIT_ROOM"):
+        monkeypatch.delenv(k, raising=False)
+    status, data = call(server + "/api/live-view")
+    assert status == 200 and data == {"available": False}
+
+    monkeypatch.setenv("LIVEKIT_URL", "wss://demo.livekit.cloud")
+    monkeypatch.setenv("LIVEKIT_API_KEY", "APIkey123")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "supersecret456")
+    monkeypatch.setenv("HEBBIAN_LIVEKIT_ROOM", "station-test")
+    monkeypatch.setenv("LIVEKIT_CAMERA_LABELS", "overview-2:Overview,action4:Cup Cam")
+    status, data = call(server + "/api/live-view")
+    assert status == 200
+    assert data["available"] is True
+    assert data["url"] == "wss://demo.livekit.cloud"
+    assert data["room"] == "station-test"
+    assert data["labels"] == {"overview-2": "Overview", "action4": "Cup Cam"}
+    assert len(data["token"].split(".")) == 3
+    assert "supersecret456" not in json.dumps(data)

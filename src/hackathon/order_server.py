@@ -25,10 +25,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import threading
 import time
@@ -43,6 +47,7 @@ from aiohttp import WSMsgType, web
 
 MAX_AUDIO_BYTES = 3_000_000  # ~8 s of compressed phone audio is well under 200 KB
 TUNNEL_URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+MASCOT_PNG_PATH = Path(__file__).resolve().parent / "assets" / "ah_huat_mascot.png"
 
 
 class OrderApp:
@@ -74,13 +79,85 @@ def default_voice_parser() -> Callable[[bytes, Menu], ParseResult]:
     return parse_order_audio
 
 
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def mint_livekit_viewer_token(
+    api_key: str, api_secret: str, room: str, identity: str, ttl_s: int = 3600
+) -> str:
+    """Mint a subscribe-only, hidden LiveKit JWT using only the Python standard library."""
+    now = int(time.time())
+    header = _b64url(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    payload = _b64url(
+        json.dumps(
+            {
+                "iss": api_key,
+                "sub": identity,
+                "nbf": now - 10,
+                "exp": now + ttl_s,
+                "video": {
+                    "roomJoin": True,
+                    "room": room,
+                    "canPublish": False,
+                    "canSubscribe": True,
+                    "canPublishData": False,
+                    "hidden": True,
+                },
+            },
+            separators=(",", ":"),
+        ).encode()
+    )
+    signing_input = f"{header}.{payload}".encode("ascii")
+    sig = _b64url(hmac.new(api_secret.encode("utf-8"), signing_input, hashlib.sha256).digest())
+    return f"{header}.{payload}.{sig}"
+
+
+def parse_camera_labels(raw: str) -> dict[str, str]:
+    """Parse 'id:Label,id2:Label 2' into a dict for friendly camera tab names."""
+    out: dict[str, str] = {}
+    for pair in raw.split(","):
+        if ":" in pair:
+            k, v = pair.split(":", 1)
+            k, v = k.strip(), v.strip()
+            if k and v:
+                out[k] = v
+    return out
+
+
+def live_view_config() -> dict[str, Any] | None:
+    url = os.environ.get("LIVEKIT_URL", "").strip()
+    api_key = os.environ.get("LIVEKIT_API_KEY", "").strip()
+    api_secret = os.environ.get("LIVEKIT_API_SECRET", "").strip()
+    room = (os.environ.get("HEBBIAN_LIVEKIT_ROOM") or os.environ.get("LIVEKIT_ROOM") or "").strip()
+    if not (url and api_key and api_secret and room):
+        return None
+    labels = parse_camera_labels(os.environ.get("LIVEKIT_CAMERA_LABELS", ""))
+    return {"url": url, "api_key": api_key, "api_secret": api_secret, "room": room, "labels": labels}
+
+
 def make_web_app(app: OrderApp) -> web.Application:
     async def page(_req: web.Request) -> web.Response:
         return web.Response(text=PHONE_HTML, content_type="text/html", headers={"Cache-Control": "no-store"})
 
     async def menu(_req: web.Request) -> web.Response:
         return web.json_response({"items": [i.public() for i in app.menu.items],
-                                  "live": live_available()})
+                                  "live": live_available(),
+                                  "live_view": live_view_config() is not None})
+
+    async def live_view(_req: web.Request) -> web.Response:
+        cfg = live_view_config()
+        if cfg is None:
+            return web.json_response({"available": False})
+        identity = f"order-viewer-{secrets.token_hex(4)}"
+        token = mint_livekit_viewer_token(cfg["api_key"], cfg["api_secret"], cfg["room"], identity)
+        return web.json_response({
+            "available": True,
+            "url": cfg["url"],
+            "room": cfg["room"],
+            "token": token,
+            "labels": cfg["labels"],
+        })
 
     async def get_order(req: web.Request) -> web.Response:
         order = app.queue.get(int(req.match_info["id"]))
@@ -147,13 +224,24 @@ def make_web_app(app: OrderApp) -> web.Application:
             await ws.close()
         return ws
 
+    async def mascot_png(_req: web.Request) -> web.Response:
+        if not MASCOT_PNG_PATH.is_file():
+            return web.json_response({"error": "not_found"}, status=404)
+        return web.Response(
+            body=MASCOT_PNG_PATH.read_bytes(),
+            content_type="image/png",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
     async def not_found(_req: web.Request) -> web.Response:
         return web.json_response({"error": "not_found"}, status=404)
 
     wa = web.Application(client_max_size=MAX_AUDIO_BYTES)
     wa.add_routes([
         web.get("/", page), web.get("/order", page),
+        web.get("/assets/ah-huat.png", mascot_png),
         web.get("/api/menu", menu),
+        web.get("/api/live-view", live_view),
         web.get(r"/api/order/{id:\d+}", get_order),
         web.post("/api/menu-order", menu_order),
         web.post("/api/confirm", confirm),
@@ -230,173 +318,884 @@ PHONE_HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Robot Kopitiam</title>
+<title>Ah Huat Barista — Order</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700;9..144,800&family=IBM+Plex+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
-/* Tokens from Kaki (web/src/ui/tokens.css): cool pearl and glass, teal = live, orange = action. */
-:root {
-  color-scheme: light;
-  --color-bg: #e9ecf2; --bg-glow-a: rgba(0,190,170,.22); --bg-glow-b: rgba(255,90,31,.16);
-  --panel: rgba(255,255,255,.72); --color-surface: #fff; --color-text: #0d1117; --color-muted: #5a6472;
-  --color-faint: #8d96a4; --color-border: rgba(13,17,23,.09); --color-border-strong: rgba(13,17,23,.18);
-  --color-ink: #0d1117; --color-accent: #00a58e; --color-accent-strong: #007f6d; --color-accent-soft: rgba(0,165,142,.12);
-  --color-host: #ff5a1f; --color-host-text: #d9440c; --color-host-soft: rgba(255,90,31,.12);
-  --color-info: #3b4cd6; --color-info-soft: rgba(88,101,255,.12); --color-danger: #e5334b; --color-danger-soft: rgba(229,51,75,.1);
-  --on-accent: #fff; --tea: #a8642a; --kopi: #4a2c1a; --milk: #e9d3b4;
-  --shadow-card: 0 1px 0 rgba(255,255,255,.8) inset, 0 20px 50px -22px rgba(30,40,70,.28);
-  --font-sans: "Geist", "Inter", system-ui, -apple-system, sans-serif;
-  --radius-lg: 1.2rem; --radius-pill: 999px; --tap-target: 44px;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --color-bg: #0c0f14; --bg-glow-a: rgba(0,190,170,.16); --bg-glow-b: rgba(255,90,31,.14);
-    --panel: rgba(255,255,255,.055); --color-surface: #151a22; --color-text: #f1f4f9; --color-muted: #98a2b3;
-    --color-faint: #667085; --color-border: rgba(255,255,255,.09); --color-border-strong: rgba(255,255,255,.2);
-    --color-ink: #f1f4f9; --color-accent: #2fe0c4; --color-accent-strong: #7ff0dc; --color-accent-soft: rgba(47,224,196,.14);
-    --color-host-text: #ff8a5c; --color-host-soft: rgba(255,90,31,.18); --color-info: #aab3ff; --color-info-soft: rgba(139,149,255,.16);
-    --color-danger: #ff6b7e; --color-danger-soft: rgba(255,107,126,.14); --on-accent: #06201b;
-    --shadow-card: 0 1px 0 rgba(255,255,255,.06) inset, 0 24px 60px -24px rgba(0,0,0,.7);
+  :root {
+    --paper: #F5EFE2;
+    --card: #FFFDF9;
+    --ink: #221813;
+    --muted: #5C493E;
+    --kaya: #C84B24;
+    --kaya-soft: #FCE8E0;
+    --pandan: #1D5C4B;
+    --pandan-soft: #E0EFEA;
+    --butter: #F4B942;
+    --butter-soft: #FDF2D6;
+    --track: #EAE0CC;
+    --on-pandan: #FFFFFF;
+    --tea: #B8652B;
+    --kopi: #4A2511;
+    --milk: #F0DFC4;
+    --danger: #B42318;
+    --danger-soft: #FEE4E2;
+    --display: 'Fraunces', Georgia, 'Times New Roman', serif;
+    --body: 'Plus Jakarta Sans', -apple-system, 'Segoe UI', sans-serif;
+    --mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+    --tap: 44px;
   }
-}
-* { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
-body {
-  margin: 0; min-height: 100vh; font-family: var(--font-sans); color: var(--color-text); line-height: 1.5;
-  background:
-    radial-gradient(60rem 40rem at 0% 0%, var(--bg-glow-a), transparent 60%),
-    radial-gradient(50rem 40rem at 100% 10%, var(--bg-glow-b), transparent 60%),
-    var(--color-bg);
-  -webkit-font-smoothing: antialiased; overflow-x: hidden;
-}
-.page { max-width: 30rem; margin: 0 auto; padding: max(24px, env(safe-area-inset-top)) 16px 40px; display: flex; flex-direction: column; gap: 16px; }
-.eyebrow { margin: 0; font-size: .75rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--color-accent); }
-h1 { margin: 4px 0 6px; font-size: clamp(32px, 9vw, 44px); line-height: 1; letter-spacing: -.04em; }
-.sub { margin: 0; color: var(--color-muted); font-size: 15px; }
-.card { background: var(--panel); border: 1px solid var(--color-border); border-radius: 20px; box-shadow: var(--shadow-card);
-  padding: 18px; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
-.card h2 { margin: 0 0 4px; font-size: 18px; letter-spacing: -.02em; }
-.menu { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
-.drink { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 16px; text-align: left;
-  background: var(--color-surface); border: 1px solid var(--color-border); color: inherit; font: inherit; cursor: pointer;
-  min-height: var(--tap-target); transition: transform 140ms ease, border-color 140ms ease; }
-.drink:active { transform: scale(.98); border-color: var(--color-accent); }
-.drink .name { font-weight: 700; font-size: 16px; letter-spacing: -.01em; }
-.drink .desc { color: var(--color-muted); font-size: 13px; line-height: 1.35; }
-.cup { position: relative; height: 54px; width: 40px; border: 2px solid var(--color-border-strong); border-top: none;
-  border-radius: 0 0 9px 9px; overflow: hidden; }
-.cup .tea { position: absolute; left: 0; right: 0; bottom: 0; height: 38%; background: var(--tea); }
-.cup .tea.kopi { background: var(--kopi); }
-.cup .milk { position: absolute; left: 0; right: 0; background: var(--milk); }
-.voice { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
-.mic { width: 112px; height: 112px; border-radius: 50%; border: none; cursor: pointer; font: inherit; font-weight: 700;
-  color: var(--on-accent); background: var(--color-accent); box-shadow: 0 14px 30px -12px var(--color-accent);
-  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: transform 120ms ease; }
-.mic.rec { background: var(--color-host); box-shadow: 0 0 0 10px var(--color-host-soft); transform: scale(1.06); }
-.mic:disabled { opacity: .5; }
-.hint { color: var(--color-muted); font-size: 14px; margin: 0; min-height: 21px; }
-.btn { font: inherit; font-weight: 600; border-radius: var(--radius-pill); padding: 11px 18px; min-height: var(--tap-target);
-  border: 1px solid transparent; cursor: pointer; }
-.btn-primary { background: var(--color-ink); color: var(--color-bg); }
-.btn-ghost { background: var(--color-surface); color: var(--color-text); border-color: var(--color-border-strong); }
-.row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
-.heard { font-size: 15px; color: var(--color-muted); margin: 0; }
-.heard q { color: var(--color-text); }
-.pick { font-size: 22px; font-weight: 700; letter-spacing: -.02em; margin: 2px 0 0; }
-.pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: var(--radius-pill);
-  font-size: 12px; font-weight: 600; letter-spacing: .02em; background: var(--color-info-soft); color: var(--color-info); }
-.pill[data-status="making"] { background: var(--color-host-soft); color: var(--color-host-text); }
-.pill[data-status="done"] { background: var(--color-accent-soft); color: var(--color-accent-strong); }
-.pill[data-status="failed"] { background: var(--color-danger-soft); color: var(--color-danger); }
-.ticket { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.ticket .num { font-size: 40px; font-weight: 800; letter-spacing: -.04em; line-height: 1; }
-.ticket .what { font-weight: 600; }
-.ticket .when { color: var(--color-muted); font-size: 13px; }
-.choices { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
-.choice { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border-radius: 16px; text-align: left;
-  background: var(--color-surface); border: 1px solid var(--color-border-strong); color: inherit; font: inherit; cursor: pointer; min-height: var(--tap-target); }
-.choice:first-child { border-color: var(--color-accent); box-shadow: 0 0 0 3px var(--color-accent-soft); }
-.choice .name { font-weight: 700; } .choice .desc { color: var(--color-muted); font-size: 13px; }
-.choice .go { margin-left: auto; font-weight: 600; color: var(--color-accent-strong); white-space: nowrap; }
-.hidden { display: none !important; }
-.foot { text-align: center; color: var(--color-faint); font-size: 12px; }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    min-height: 100vh;
+    background-color: var(--paper);
+    background-image: radial-gradient(rgba(34, 24, 19, 0.065) 1px, transparent 1px);
+    background-size: 20px 20px;
+    color: var(--ink);
+    font-family: var(--body);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  .page {
+    max-width: 480px;
+    margin: 0 auto;
+    padding-top: max(22px, env(safe-area-inset-top, 0px));
+    padding-bottom: max(40px, env(safe-area-inset-bottom, 0px));
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  /* Hero stall header: rock-solid Uncle portrait with gentle steam & pour shimmer */
+  .hero {
+    text-align: center;
+    padding: 4px 6px 2px;
+  }
+  .mascot-wrap {
+    position: relative;
+    width: 136px;
+    height: 136px;
+    margin: 0 auto 12px;
+    border-radius: 50%;
+    border: 3px solid var(--ink);
+    box-shadow: 0 6px 0 var(--ink);
+    overflow: hidden;
+    background: var(--butter);
+    transition: box-shadow 200ms ease;
+  }
+  .mascot-wrap img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .mascot-fx {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 2;
+  }
+  .mascot-fx .steam-line {
+    animation: steamDrift 2.4s ease-in-out infinite;
+  }
+  .mascot-fx .steam-line.s2 { animation-delay: 0.8s; }
+  .mascot-fx .steam-line.s3 { animation-delay: 1.5s; }
+  .mascot-fx .pour-shimmer {
+    stroke-dasharray: 5 7;
+    animation: pourShimmer 0.9s linear infinite;
+  }
+  @keyframes steamDrift {
+    0% { transform: translateY(4px); opacity: 0; }
+    45% { opacity: 0.72; }
+    100% { transform: translateY(-7px); opacity: 0; }
+  }
+  @keyframes pourShimmer {
+    0% { stroke-dashoffset: 12; }
+    100% { stroke-dashoffset: 0; }
+  }
+  .mascot-wrap.listening {
+    box-shadow: 0 6px 0 var(--ink), 0 0 0 9px var(--kaya-soft);
+  }
+  .mascot-wrap.speaking {
+    box-shadow: 0 6px 0 var(--ink), 0 0 0 9px var(--butter-soft);
+  }
+  .mascot-wrap.brewing {
+    box-shadow: 0 6px 0 var(--ink), 0 0 0 8px var(--pandan-soft);
+  }
+  .badge {
+    display: inline-block;
+    background: var(--pandan);
+    color: var(--on-pandan);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    padding: 5px 13px;
+    border-radius: 999px;
+    border: 2px solid var(--ink);
+    box-shadow: 0 3px 0 var(--ink);
+    margin-bottom: 12px;
+  }
+  h1 {
+    font-family: var(--display);
+    font-size: clamp(30px, 8.5vw, 40px);
+    font-weight: 800;
+    line-height: 1.06;
+    letter-spacing: -0.025em;
+    margin-bottom: 8px;
+    text-wrap: balance;
+  }
+  h1 span { color: var(--kaya); }
+  .sub {
+    color: var(--muted);
+    font-size: 14.5px;
+    line-height: 1.48;
+    max-width: 38ch;
+    margin: 0 auto;
+  }
+
+  /* Signature tactile kopitiam cards */
+  .card {
+    background: var(--card);
+    border: 3px solid var(--ink);
+    border-radius: 20px;
+    box-shadow: 0 8px 0 var(--ink);
+    padding: 20px 18px;
+  }
+
+  /* Active order tickets */
+  .tickets-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .ticket-card {
+    padding: 18px;
+  }
+  .ticket-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .ticket-id {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .ticket-num {
+    font-family: var(--display);
+    font-size: 32px;
+    font-weight: 800;
+    line-height: 1;
+    color: var(--kaya);
+    font-variant-numeric: tabular-nums;
+  }
+  .ticket-name {
+    font-weight: 700;
+    font-size: 17px;
+    line-height: 1.2;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 2px solid var(--ink);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    background: var(--butter-soft);
+    color: var(--ink);
+  }
+  .pill[data-status="making"] { background: var(--kaya); color: #fff; }
+  .pill[data-status="done"] { background: var(--pandan); color: var(--on-pandan); }
+  .pill[data-status="failed"] { background: var(--danger-soft); color: var(--danger); }
+
+  .bar-shell {
+    width: 100%;
+    height: 14px;
+    background: var(--track);
+    border: 2px solid var(--ink);
+    border-radius: 999px;
+    overflow: hidden;
+    margin-bottom: 8px;
+  }
+  .bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--kaya), var(--butter));
+    border-radius: 999px;
+    transition: width 0.35s ease;
+  }
+  .bar-fill[data-status="making"] {
+    background: linear-gradient(90deg, var(--kaya), var(--butter), var(--kaya));
+    background-size: 200% 100%;
+    animation: brewflow 1.8s linear infinite;
+  }
+  .bar-fill[data-status="done"] { background: var(--pandan); }
+  .bar-fill[data-status="failed"] { background: var(--danger); }
+  @keyframes brewflow {
+    0% { background-position: 0% 0%; }
+    100% { background-position: 200% 0%; }
+  }
+  .ticket-foot {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Voice counter card */
+  .voice {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    text-align: center;
+  }
+  .mic {
+    width: 118px;
+    height: 118px;
+    border-radius: 50%;
+    border: 3px solid var(--ink);
+    background: var(--pandan);
+    color: var(--on-pandan);
+    box-shadow: 0 6px 0 var(--ink);
+    cursor: pointer;
+    font-family: var(--body);
+    font-weight: 700;
+    font-size: 15px;
+    line-height: 1.2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    transition: transform 100ms ease, box-shadow 100ms ease, background 120ms ease;
+  }
+  .mic svg { width: 26px; height: 26px; flex-shrink: 0; }
+  .mic:active, .mic.rec {
+    transform: translateY(4px);
+    box-shadow: 0 2px 0 var(--ink);
+  }
+  .mic.rec {
+    background: var(--kaya);
+    box-shadow: 0 2px 0 var(--ink), 0 0 0 10px var(--kaya-soft);
+  }
+  .mic:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    box-shadow: 0 3px 0 var(--ink);
+  }
+  .hint-box {
+    width: 100%;
+    background: var(--pandan-soft);
+    border: 2px solid var(--ink);
+    border-radius: 12px;
+    padding: 11px 14px;
+    font-size: 13.5px;
+    line-height: 1.45;
+    color: var(--ink);
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .hint-box.reply {
+    background: var(--butter-soft);
+  }
+
+  /* Confirmation drawer */
+  #confirm { width: 100%; }
+  .heard { font-size: 13.5px; color: var(--muted); margin-bottom: 2px; }
+  .heard q { color: var(--ink); font-weight: 600; }
+  .pick {
+    font-family: var(--display);
+    font-size: 21px;
+    font-weight: 700;
+    margin-bottom: 10px;
+  }
+  .choices { display: flex; flex-direction: column; gap: 10px; }
+  .choice {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 12px 14px;
+    border-radius: 14px;
+    text-align: left;
+    background: var(--card);
+    border: 2.5px solid var(--ink);
+    box-shadow: 0 4px 0 var(--ink);
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+    min-height: var(--tap);
+    transition: transform 90ms ease, box-shadow 90ms ease;
+  }
+  .choice:first-child { background: var(--pandan-soft); }
+  .choice:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--ink); }
+  .choice .name { font-weight: 700; font-size: 15.5px; }
+  .choice .desc { color: var(--muted); font-size: 13px; }
+  .choice .go {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--pandan);
+    color: var(--on-pandan);
+    border: 2px solid var(--ink);
+    border-radius: 999px;
+    padding: 4px 10px;
+    white-space: nowrap;
+  }
+
+  .btn {
+    font: inherit;
+    font-weight: 700;
+    font-size: 14px;
+    border-radius: 999px;
+    padding: 10px 18px;
+    min-height: var(--tap);
+    border: 2px solid var(--ink);
+    background: var(--butter);
+    color: var(--ink);
+    box-shadow: 0 3px 0 var(--ink);
+    cursor: pointer;
+  }
+  .btn:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
+  .btn-ghost { background: var(--card); }
+  .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 12px; }
+
+  /* Menu board */
+  .menu-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
+  .menu-head h2 {
+    font-family: var(--display);
+    font-size: 22px;
+    font-weight: 800;
+    line-height: 1.15;
+  }
+  .seg {
+    display: inline-flex;
+    border: 2px solid var(--ink);
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--paper);
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+  .seg button {
+    font: inherit;
+    font-weight: 600;
+    color: var(--ink);
+    background: transparent;
+    border: 0;
+    padding: 5px 12px;
+    cursor: pointer;
+    min-height: 32px;
+  }
+  .seg button + button { border-left: 2px solid var(--ink); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--card); }
+
+  .menu-note {
+    color: var(--muted);
+    font-size: 13px;
+    margin-bottom: 14px;
+  }
+  .menu {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .drink {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 13px;
+    border-radius: 16px;
+    text-align: left;
+    background: var(--paper);
+    border: 2.5px solid var(--ink);
+    box-shadow: 0 4px 0 var(--ink);
+    color: var(--ink);
+    font: inherit;
+    cursor: pointer;
+    min-height: var(--tap);
+    transition: transform 90ms ease, box-shadow 90ms ease, background 120ms ease;
+  }
+  .drink:hover { background: var(--card); }
+  .drink:active {
+    transform: translateY(3px);
+    box-shadow: 0 1px 0 var(--ink);
+    background: var(--butter-soft);
+  }
+  .drink-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .milk-tag {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1.5px solid var(--ink);
+    background: var(--card);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .drink .name {
+    font-weight: 700;
+    font-size: 15.5px;
+    line-height: 1.2;
+  }
+  .drink .desc {
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.35;
+  }
+
+  /* Miniature clear kopitiam cup preview */
+  .cup {
+    position: relative;
+    height: 46px;
+    width: 36px;
+    border: 2.5px solid var(--ink);
+    border-top: 2px solid var(--ink);
+    border-radius: 3px 3px 9px 9px;
+    background: var(--card);
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .cup .tea {
+    position: absolute;
+    left: -3px;
+    right: -3px;
+    bottom: -2px;
+    background: var(--tea);
+    transform-origin: 50% 0%;
+    transition: transform 260ms ease;
+  }
+  .cup .tea.kopi { background: var(--kopi); }
+  .cup .milk {
+    position: absolute;
+    left: -3px;
+    right: -3px;
+    background: var(--milk);
+    border-top: 1.5px solid rgba(34, 24, 19, 0.25);
+    transform-origin: 50% 0%;
+    transition: transform 260ms ease;
+  }
+  .drink:hover .cup .tea,
+  .drink:hover .cup .milk,
+  .drink:focus-visible .cup .tea,
+  .drink:focus-visible .cup .milk {
+    animation: cupSlosh 1.2s ease-in-out infinite;
+  }
+  @keyframes cupSlosh {
+    0%, 100% { transform: skewY(-2.5deg) translateY(0); }
+    50% { transform: skewY(2.5deg) translateY(-1px); }
+  }
+
+  .hidden { display: none !important; }
+  .foot {
+    text-align: center;
+    font-family: var(--mono);
+    color: var(--muted);
+    font-size: 11.5px;
+    padding-top: 4px;
+  }
+
+  /* LiveKit camera viewer card */
+  .cam-card {
+    padding: 16px 18px;
+  }
+  .cam-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .cam-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--display);
+    font-size: 19px;
+    font-weight: 800;
+    line-height: 1.15;
+  }
+  .live-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--kaya);
+    border: 1.5px solid var(--ink);
+    flex-shrink: 0;
+  }
+  .live-dot.on {
+    background: var(--pandan);
+    box-shadow: 0 0 0 4px var(--pandan-soft);
+  }
+  .cam-toggle {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 14px;
+    min-height: 36px;
+    border-radius: 999px;
+    border: 2px solid var(--ink);
+    background: var(--butter);
+    color: var(--ink);
+    box-shadow: 0 3px 0 var(--ink);
+    cursor: pointer;
+  }
+  .cam-toggle:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
+  .cam-toggle[aria-expanded="true"] { background: var(--paper); }
+  .cam-body {
+    margin-top: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .cam-tabs {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .cam-pill-strip {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .cam-pill-strip::-webkit-scrollbar { display: none; }
+  .cam-pill {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 12px;
+    min-height: 34px;
+    border-radius: 999px;
+    border: 2px solid var(--ink);
+    background: var(--paper);
+    color: var(--ink);
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .cam-pill[aria-pressed="true"] {
+    background: var(--ink);
+    color: var(--card);
+  }
+  .cam-stage {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: var(--ink);
+    border: 2.5px solid var(--ink);
+    border-radius: 14px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .cam-stage.grid {
+    aspect-ratio: auto;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px;
+    background: var(--ink);
+  }
+  .cam-tile {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    aspect-ratio: 16 / 9;
+    background: #140f0c;
+    overflow: hidden;
+  }
+  .cam-stage.grid .cam-tile {
+    cursor: pointer;
+  }
+  .cam-tile video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .cam-tag {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    background: rgba(34, 24, 19, 0.82);
+    color: var(--card);
+    border: 1.5px solid rgba(255, 253, 249, 0.65);
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    pointer-events: none;
+  }
+  .cam-empty {
+    color: var(--paper);
+    font-family: var(--mono);
+    font-size: 12.5px;
+    padding: 16px;
+    text-align: center;
+  }
+  .cam-status {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  button:focus-visible { outline: 3px solid var(--kaya); outline-offset: 2px; }
+
+  /* Desktop / wide booth display: 2-column layout with sticky live camera panel */
+  @media (min-width: 900px) {
+    .page.has-cam {
+      max-width: 1040px;
+      display: grid;
+      grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
+      gap: 20px 24px;
+      align-items: start;
+    }
+    .page.has-cam .hero {
+      grid-column: 1 / -1;
+      padding-bottom: 4px;
+    }
+    .page.has-cam #tickets,
+    .page.has-cam #voiceCard,
+    .page.has-cam .menu-card {
+      grid-column: 1;
+    }
+    .page.has-cam #camCard {
+      grid-column: 2;
+      grid-row: 2 / span 4;
+      position: sticky;
+      top: 22px;
+    }
+    .page.has-cam .foot {
+      grid-column: 1 / -1;
+    }
+  }
+
+  @media (max-width: 360px) {
+    .menu { grid-template-columns: 1fr; }
+    .card { padding: 16px 14px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mascot-fx *, .cup .tea, .cup .milk { animation: none !important; }
+    .bar-fill, .bar-fill[data-status="making"] { animation: none; transition: none; }
+  }
 </style>
 </head>
 <body>
 <main class="page">
-  <header>
-    <p class="eyebrow">Robot kopitiam</p>
-    <h1>Teh or kopi, uncle?</h1>
-    <p class="sub">Tap a drink, or hold the button and order like at the kopitiam. The robot arm makes it.</p>
+  <header class="hero">
+    <div class="mascot-wrap" id="mascot">
+      <img src="/assets/ah-huat.png" alt="Kopitiam Auntie brewing Nanyang kopi" width="136" height="136">
+      <svg class="mascot-fx" viewBox="0 0 136 136" fill="none" aria-hidden="true">
+        <!-- Animated kopi pour flow along the spout stream -->
+        <path class="pour-shimmer" d="M62 84 Q66 94 68 106" stroke="#C87A42" stroke-width="2" stroke-linecap="round" opacity="0.8"/>
+        <!-- Gentle rising steam from the cup & kettle -->
+        <path class="steam-line" d="M61 100 C59 95, 62 91, 60 86" stroke="#FFFDF9" stroke-width="1.8" stroke-linecap="round"/>
+        <path class="steam-line s2" d="M74 99 C72 93, 76 89, 73 83" stroke="#FFFDF9" stroke-width="1.8" stroke-linecap="round"/>
+        <path class="steam-line s3" d="M44 50 C40 42, 48 34, 43 24" stroke="#FFFDF9" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div class="badge">阿发咖啡店 · SO-101 ROBOT BARISTA</div>
+    <h1>Ah Huat <span>Barista</span></h1>
+    <p class="sub">Tell Auntie your Teh or Kopi, or tap any cup below — our robot arm brews it fresh.</p>
   </header>
 
-  <section id="tickets" class="hidden" aria-live="polite"></section>
+  <section id="tickets" class="tickets-wrap hidden" aria-live="polite"></section>
 
-  <section class="card voice" id="voiceCard">
-    <button class="mic" id="mic" aria-label="Hold to talk">Hold<br>to talk</button>
-    <p class="hint" id="hint">Try “Uncle, one Kopi C!” or “Teh O, thanks”</p>
-    <div id="confirm" class="hidden" style="width:100%">
-      <p class="heard">Heard <q id="heardText"></q></p>
-      <p class="pick" id="askText"></p>
-      <div class="choices" id="choices"></div>
-      <div class="row" style="margin-top:12px">
-        <button class="btn btn-ghost" id="no">None of these, say again</button>
+  <section id="camCard" class="card cam-card hidden">
+    <div class="cam-head">
+      <div class="cam-title"><span class="live-dot" id="camDot"></span>Watch Auntie Brew Live</div>
+      <button class="cam-toggle" id="camToggle" type="button" aria-expanded="false">Watch live</button>
+    </div>
+    <div class="cam-body hidden" id="camBody">
+      <div class="cam-tabs">
+        <div class="cam-pill-strip hidden" id="camSeg" role="group" aria-label="Camera angle"></div>
+        <span class="cam-status" id="camStatus">Connecting…</span>
+      </div>
+      <div class="cam-stage" id="camStage">
+        <span class="cam-empty" id="camEmpty">Connecting to kopitiam camera…</span>
       </div>
     </div>
   </section>
 
-  <section class="card">
-    <h2>Menu</h2>
-    <p class="sub" style="font-size:13px;margin-bottom:12px">Teh is tea, Kopi is coffee. O = no milk, C = with milk.</p>
+  <section class="card voice" id="voiceCard">
+    <button class="mic" id="mic" type="button" aria-label="Hold to talk">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="9" y="2" width="6" height="12" rx="3"/>
+        <path d="M5 10a7 7 0 0 0 14 0"/>
+        <line x1="12" y1="17" x2="12" y2="21"/>
+        <line x1="8" y1="21" x2="16" y2="21"/>
+      </svg>
+      <span id="micLabel">Hold to talk</span>
+    </button>
+    <p class="hint-box" id="hint">Try “Auntie, one Kopi C!” or “Teh O, thanks”</p>
+    <div id="confirm" class="hidden">
+      <p class="heard">Heard <q id="heardText"></q></p>
+      <p class="pick" id="askText"></p>
+      <div class="choices" id="choices"></div>
+      <div class="row">
+        <button class="btn btn-ghost" id="no" type="button">None of these, say again</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card menu-card">
+    <div class="menu-head">
+      <h2>Kopitiam Menu</h2>
+      <div class="seg" role="group" aria-label="Filter drinks">
+        <button type="button" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" data-filter="tea" aria-pressed="false">Teh</button>
+        <button type="button" data-filter="coffee" aria-pressed="false">Kopi</button>
+      </div>
+    </div>
+    <p class="menu-note">Teh is tea, Kopi is coffee. O = no milk, C = evaporated milk.</p>
     <div class="menu" id="menu"></div>
   </section>
 
-  <p class="foot">SO-101 arm · RUA · Seed</p>
+  <p class="foot">Ah Huat Barista · SO-101 Arm · Hebbian RUA · Gemini</p>
 </main>
 
 <script>
 const $ = (id) => document.getElementById(id);
-let menu = [], mine = [];
+let menu = [], mine = [], activeFilter = 'all';
 
-function cupSvg(item) {
-  // tea/coffee base at the bottom, milk layer on top up to the final level; O drinks have no milk
-  const base = item.milk === 'none' ? 70 : (item.base === 'coffee' ? 40 : 45);
-  const fill = item.milk === 'none' ? 70 : Math.round((item.target_fill_ratio || 0.7) * 100);
-  return `<div class="cup" aria-hidden="true"><div class="milk" style="bottom:${base}%;height:${Math.max(0, fill - base)}%"></div><div class="tea ${item.base === 'coffee' ? 'kopi' : ''}" style="height:${base}%"></div></div>`;
+function setUncleMood(mood) {
+  const el = $('mascot');
+  if (!el) return;
+  el.classList.remove('listening', 'speaking', 'brewing');
+  if (mood) el.classList.add(mood);
 }
 
-let liveOK = false;
-async function loadMenu() {
-  const r = await fetch('/api/menu'); const d = await r.json(); menu = d.items; liveOK = !!d.live;
-  $('menu').innerHTML = menu.map(m => `
-    <button class="drink" data-id="${m.id}">
-      ${cupSvg(m)}
-      <span class="name">${m.name}</span><span class="desc">${m.description}</span>
+const milkTag = (m) => m.milk === 'none' ? 'O' : m.milk === 'less' ? 'C · less' : m.milk === 'more' ? 'C · extra' : 'C';
+
+function cupSvg(item) {
+  const base = item.milk === 'none' ? 70 : (item.base === 'coffee' ? 40 : 45);
+  const fill = item.milk === 'none' ? 70 : Math.round((item.target_fill_ratio || 0.7) * 100);
+  const milkH = Math.max(0, fill - base);
+  return `<div class="cup" aria-hidden="true">${milkH ? `<div class="milk" style="bottom:${base}%;height:${milkH}%"></div>` : ''}<div class="tea ${item.base === 'coffee' ? 'kopi' : ''}" style="height:${base}%"></div></div>`;
+}
+
+function renderMenu() {
+  const shown = activeFilter === 'all' ? menu : menu.filter(m => m.base === activeFilter);
+  $('menu').innerHTML = shown.map(m => `
+    <button class="drink" type="button" data-id="${m.id}">
+      <div class="drink-top">
+        ${cupSvg(m)}
+        <span class="milk-tag">${milkTag(m)}</span>
+      </div>
+      <span class="name">${m.name}</span>
+      <span class="desc">${m.description}</span>
     </button>`).join('');
   document.querySelectorAll('.drink').forEach(b => b.addEventListener('click', () => order('/api/menu-order', {menu_id: b.dataset.id})));
 }
 
+document.querySelectorAll('.seg button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    activeFilter = btn.dataset.filter;
+    document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    renderMenu();
+  });
+});
+
+let liveOK = false;
+async function loadMenu() {
+  const r = await fetch('/api/menu'); const d = await r.json(); menu = d.items; liveOK = !!d.live;
+  if (d.live_view) {
+    $('camCard').classList.remove('hidden');
+    document.querySelector('.page').classList.add('has-cam');
+  }
+  renderMenu();
+}
+
+function setHint(text, isReply = false) {
+  $('hint').textContent = text;
+  $('hint').classList.toggle('reply', isReply);
+}
+
 async function order(url, body) {
   const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-  if (!r.ok) { $('hint').textContent = 'Could not place the order, please try again.'; return; }
+  if (!r.ok) { setHint('Could not place the order, please try again.'); return; }
   const o = await r.json(); showOrder(o); resetVoice();
 }
 
 const statusText = (o) => o.status === 'queued' ? (o.position === 0 ? 'Next up' : `${o.position} ahead`)
-  : o.status === 'making' ? 'Pouring now' : o.status === 'done' ? 'Ready, enjoy!' : 'Something went wrong';
+  : o.status === 'making' ? 'Brewing now' : o.status === 'done' ? 'Ready!' : 'Order failed';
+
+const statusPct = (o) => o.status === 'queued' ? (o.position === 0 ? 28 : 14)
+  : o.status === 'making' ? 76 : o.status === 'done' ? 100 : 100;
+
+const statusStage = (o) => o.status === 'queued'
+  ? (o.position === 0 ? 'Setting out your cup at the counter…' : `Queued behind ${o.position} order${o.position === 1 ? '' : 's'}…`)
+  : o.status === 'making' ? 'Robot arm is steeping & pouring…'
+  : o.status === 'done' ? 'Freshly poured — collect at the counter!'
+  : 'Something went wrong — ask the barista.';
 
 function showOrder(o) { mine.unshift(o.order_id); render(o); if (navigator.vibrate) navigator.vibrate(30); }
 
 const tickets = {};
 function render(o) {
   tickets[o.order_id] = o;
+  const anyMaking = mine.slice(0, 3).some(id => tickets[id] && tickets[id].status === 'making');
+  if (!live.holding && !rec) setUncleMood(anyMaking ? 'brewing' : '');
   $('tickets').classList.remove('hidden');
   $('tickets').innerHTML = mine.slice(0, 3).map(id => tickets[id]).filter(Boolean).map(t => `
-    <div class="card ticket">
-      <div><div class="when">Order</div><div class="num">#${t.order_id}</div></div>
-      <div style="text-align:right"><div class="what">${t.item.name}</div><span class="pill" data-status="${t.status}">${statusText(t)}</span></div>
-    </div>`).join('<div style="height:10px"></div>');
+    <div class="card ticket-card">
+      <div class="ticket-top">
+        <div class="ticket-id">
+          <span class="ticket-num">#${t.order_id}</span>
+          <span class="ticket-name">${t.item.name}</span>
+        </div>
+        <span class="pill" data-status="${t.status}">${statusText(t)}</span>
+      </div>
+      <div class="bar-shell" role="progressbar" aria-valuenow="${statusPct(t)}" aria-valuemin="0" aria-valuemax="100">
+        <div class="bar-fill" data-status="${t.status}" style="width:${statusPct(t)}%"></div>
+      </div>
+      <div class="ticket-foot">
+        <span>${statusStage(t)}</span>
+        <span>${statusPct(t)}%</span>
+      </div>
+    </div>`).join('');
 }
 
 setInterval(async () => {
@@ -408,9 +1207,9 @@ setInterval(async () => {
 
 /* ---- voice: hold to record, release to send ---- */
 let stream = null, rec = null, chunks = [], startedAt = 0, stopTimer = null;
-const mic = $('mic');
+const mic = $('mic'), micLabel = $('micLabel');
 const canRecord = !!(navigator.mediaDevices && window.MediaRecorder && window.isSecureContext);
-if (!canRecord) { mic.disabled = true; $('hint').textContent = 'Voice needs the https link. Tap a drink below instead.'; }
+if (!canRecord) { mic.disabled = true; setHint('Voice needs the HTTPS link. Tap any cup below instead.'); }
 
 function pickMime() {
   for (const t of ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg']) if (MediaRecorder.isTypeSupported(t)) return t;
@@ -420,7 +1219,7 @@ function pickMime() {
 async function ensureMic() {
   if (stream) return true;
   try { stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}}); return true; }
-  catch (e) { $('hint').textContent = 'Microphone blocked. Tap a drink below instead.'; return false; }
+  catch (e) { setHint('Microphone blocked. Tap any cup below instead.'); return false; }
 }
 
 async function startRec(ev) {
@@ -428,13 +1227,14 @@ async function startRec(ev) {
   if (rec || mic.disabled) return;
   const hadStream = !!stream;
   if (!(await ensureMic())) return;
-  if (!hadStream) { $('hint').textContent = 'Mic ready. Now hold the button and speak.'; return; }  // permission prompt broke the hold
+  if (!hadStream) { setHint('Mic ready. Now hold the button and speak.'); return; }
   chunks = []; const mime = pickMime();
   rec = new MediaRecorder(stream, mime ? {mimeType: mime} : undefined);
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   rec.onstop = send;
   rec.start(); startedAt = Date.now();
-  mic.classList.add('rec'); mic.innerHTML = 'Listening…'; $('hint').textContent = 'Release when you are done.';
+  mic.classList.add('rec'); micLabel.textContent = 'Listening…'; setHint('Release when you are done.');
+  setUncleMood('listening');
   stopTimer = setTimeout(stopRec, 8000);
 }
 
@@ -442,20 +1242,21 @@ function stopRec() {
   clearTimeout(stopTimer);
   if (!rec) return;
   if (rec.state !== 'inactive') rec.stop();
-  mic.classList.remove('rec'); mic.innerHTML = 'Hold<br>to talk';
+  mic.classList.remove('rec'); micLabel.textContent = 'Hold to talk';
+  setUncleMood('');
 }
 
 async function send() {
   const r0 = rec; rec = null;
-  if (Date.now() - startedAt < 500) { $('hint').textContent = 'Hold a bit longer while you speak.'; return; }
+  if (Date.now() - startedAt < 500) { setHint('Hold a bit longer while you speak.'); return; }
   const blob = new Blob(chunks, {type: r0.mimeType || 'audio/mp4'});
-  mic.disabled = true; $('hint').textContent = 'Listening to that…';
+  mic.disabled = true; setHint('Listening to that…');
   try {
     const r = await fetch('/api/voice-parse', {method: 'POST', headers: {'Content-Type': blob.type}, body: blob});
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || 'failed');
     showConfirm(d);
-  } catch (e) { $('hint').textContent = 'Sorry, that did not go through. Try again or tap a drink.'; }
+  } catch (e) { setHint('That did not go through. Try again or tap a drink.'); }
   finally { mic.disabled = false; }
 }
 
@@ -464,12 +1265,12 @@ function showConfirm(d) {
   $('heardText').textContent = d.heard || '…';
   if (!cands.length) {
     $('confirm').classList.add('hidden');
-    $('hint').textContent = `Heard “${d.heard || 'nothing'}”, but that is not on the menu. Say it again or tap a drink.`;
+    setHint(`Heard “${d.heard || 'nothing'}”, which is not on the menu. Say it again or tap a drink.`);
     return;
   }
   $('askText').textContent = cands.length === 1 ? 'Is this your order?' : 'Which one did you mean?';
   $('choices').innerHTML = cands.map(c => `
-    <button class="choice" data-id="${c.id}">
+    <button class="choice" type="button" data-id="${c.id}">
       ${cupSvg(c)}
       <span><span class="name">${c.name}</span><br><span class="desc">${c.description}</span></span>
       <span class="go">Order</span>
@@ -479,8 +1280,10 @@ function showConfirm(d) {
   $('confirm').classList.remove('hidden'); mic.classList.add('hidden'); $('hint').classList.add('hidden');
 }
 
-function resetVoice() { $('confirm').classList.add('hidden'); mic.classList.remove('hidden'); $('hint').classList.remove('hidden');
-  if (canRecord) $('hint').textContent = 'Try “Uncle, one Kopi C!” or “Teh O, thanks”'; }
+function resetVoice() {
+  $('confirm').classList.add('hidden'); mic.classList.remove('hidden'); $('hint').classList.remove('hidden');
+  if (canRecord) setHint('Try “Auntie, one Kopi C!” or “Teh O, thanks”');
+}
 
 
 /* ---- live: hold to talk to the Seed realtime uncle; his voice streams back ---- */
@@ -544,11 +1347,12 @@ function playPcm(buf) {
 function onLiveMessage(e) {
   if (typeof e.data !== 'string') { playPcm(e.data); return; }
   const m = JSON.parse(e.data);
-  if (m.type === 'speaking') { $('hint').textContent = 'Uncle is answering…'; }
-  else if (m.type === 'reply' && m.text) { $('hint').textContent = `Uncle: “${m.text}”`; }
-  else if (m.type === 'cancel') { stopPlayback(); }
-  else if (m.type === 'order') { showOrder(m.order); $('hint').textContent = `Got it! Order #${m.order.order_id}: ${m.order.item.name}. Hold to order another.`; }
-  else if (m.type === 'error') { liveOK = false; $('hint').textContent = 'Live voice is unavailable, hold to record instead or tap a drink.'; }
+  if (m.type === 'speaking') { setHint('Auntie is answering…', true); setUncleMood('speaking'); }
+  else if (m.type === 'reply' && m.text) { setHint(`Auntie: “${m.text}”`, true); setUncleMood('speaking'); }
+  else if (m.type === 'done') { setUncleMood(''); }
+  else if (m.type === 'cancel') { stopPlayback(); setUncleMood(''); }
+  else if (m.type === 'order') { showOrder(m.order); setHint(`Got it! Order #${m.order.order_id}: ${m.order.item.name}. Hold to order another.`, true); }
+  else if (m.type === 'error') { liveOK = false; setUncleMood(''); setHint('Live voice is unavailable, hold to record instead or tap a drink.'); }
 }
 
 async function liveStart(ev) {
@@ -556,26 +1360,159 @@ async function liveStart(ev) {
   if (live.holding || mic.disabled) return;
   const hadMic = !!stream;
   if (!(await liveAudio())) return;
-  if (!hadMic) { $('hint').textContent = 'Mic ready. Now hold the button and speak.'; return; }  // permission prompt broke the hold
+  if (!hadMic) { setHint('Mic ready. Now hold the button and speak.'); return; }
   if (!(await liveConnect())) { liveOK = false; return startRec(ev); }
   stopPlayback();
   live.holding = true;
-  mic.classList.add('rec'); mic.innerHTML = 'Listening…'; $('hint').textContent = 'Release when you are done.';
+  mic.classList.add('rec'); micLabel.textContent = 'Listening…'; setHint('Release when you are done.');
+  setUncleMood('listening');
 }
 
 function liveStop() {
   if (!live.holding) return;
   live.holding = false;
-  mic.classList.remove('rec'); mic.innerHTML = 'Hold<br>to talk';
+  mic.classList.remove('rec'); micLabel.textContent = 'Hold to talk';
+  setUncleMood('');
   live.flushing = true; live.node.port.postMessage('flush');
   setTimeout(() => { if (live.ws && live.ws.readyState === 1) live.ws.send(JSON.stringify({type: 'commit'})); }, 60);
-  $('hint').textContent = 'Uncle is listening…';
+  setHint('Auntie is listening…');
 }
 
 $('no').addEventListener('click', resetVoice);
 mic.addEventListener('pointerdown', (ev) => (liveOK ? liveStart(ev) : startRec(ev)));
 ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => mic.addEventListener(t, () => (live.holding ? liveStop() : stopRec())));
 mic.addEventListener('contextmenu', (e) => e.preventDefault());
+
+/* ---- live camera viewer (LiveKit WebRTC, loaded on demand) ---- */
+const isDesktop = () => window.matchMedia('(min-width: 900px)').matches;
+const camState = { open: false, room: null, tracks: new Map(), active: null, labels: {} };
+
+function camLabel(id) {
+  if (camState.labels[id]) return camState.labels[id];
+  return id.replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
+
+function loadLivekitSdk() {
+  if (window.LivekitClient) return Promise.resolve(window.LivekitClient);
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js';
+    s.onload = () => resolve(window.LivekitClient);
+    s.onerror = () => reject(new Error('Could not load LiveKit player'));
+    document.head.appendChild(s);
+  });
+}
+
+function makeCamTile(id, track, clickable) {
+  const tile = document.createElement('div');
+  tile.className = 'cam-tile';
+  const el = track.attach();
+  el.muted = true; el.playsInline = true; el.autoplay = true;
+  tile.appendChild(el);
+  const tag = document.createElement('span');
+  tag.className = 'cam-tag';
+  tag.textContent = camLabel(id);
+  tile.appendChild(tag);
+  if (clickable) {
+    tile.title = `Focus ${camLabel(id)}`;
+    tile.addEventListener('click', () => { camState.active = id; renderCamStage(); });
+  }
+  return tile;
+}
+
+function renderCamStage() {
+  const names = Array.from(camState.tracks.keys());
+  const seg = $('camSeg'), stage = $('camStage');
+  stage.classList.remove('grid');
+  if (!names.length) {
+    seg.classList.add('hidden');
+    stage.innerHTML = '<span class="cam-empty">Waiting for a camera in the room…</span>';
+    $('camStatus').textContent = 'Connected · no video yet';
+    return;
+  }
+  if (!camState.active || (camState.active !== '__all__' && !camState.tracks.has(camState.active))) {
+    camState.active = (names.length > 1 && isDesktop()) ? '__all__' : names[0];
+  }
+  if (names.length > 1) {
+    seg.classList.remove('hidden');
+    const pills = [
+      `<button class="cam-pill" type="button" data-cam="__all__" aria-pressed="${camState.active === '__all__'}">All (${names.length})</button>`,
+      ...names.map(n => `<button class="cam-pill" type="button" data-cam="${n}" aria-pressed="${n === camState.active}">${camLabel(n)}</button>`)
+    ];
+    seg.innerHTML = pills.join('');
+    seg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { camState.active = b.dataset.cam; renderCamStage(); }));
+  } else {
+    seg.classList.add('hidden');
+    camState.active = names[0];
+  }
+
+  stage.innerHTML = '';
+  if (camState.active === '__all__' && names.length > 1) {
+    stage.classList.add('grid');
+    names.forEach(n => stage.appendChild(makeCamTile(n, camState.tracks.get(n), true)));
+    $('camStatus').textContent = `Live · ${names.length} cameras (tap any to zoom)`;
+  } else {
+    stage.appendChild(makeCamTile(camState.active, camState.tracks.get(camState.active), false));
+    $('camStatus').textContent = `Live · ${camLabel(camState.active)}`;
+  }
+}
+
+async function openCam() {
+  camState.open = true;
+  $('camToggle').setAttribute('aria-expanded', 'true');
+  $('camToggle').textContent = 'Hide';
+  $('camBody').classList.remove('hidden');
+  $('camStatus').textContent = 'Connecting…';
+  $('camStage').classList.remove('grid');
+  $('camStage').innerHTML = '<span class="cam-empty">Connecting to kopitiam camera…</span>';
+  try {
+    const [lk, r] = await Promise.all([loadLivekitSdk(), fetch('/api/live-view')]);
+    const cfg = await r.json();
+    if (!cfg.available) throw new Error('Live camera is not configured');
+    camState.labels = cfg.labels || {};
+    const room = new lk.Room({ adaptiveStream: true, dynacast: true });
+    camState.room = room;
+    const addTrack = (track, participant) => {
+      if (track.kind !== lk.Track.Kind.Video) return;
+      camState.tracks.set(participant.identity || 'camera', track);
+      renderCamStage();
+    };
+    room.on(lk.RoomEvent.TrackSubscribed, (track, _pub, participant) => addTrack(track, participant));
+    room.on(lk.RoomEvent.TrackUnsubscribed, (track, _pub, participant) => {
+      if (track.kind !== lk.Track.Kind.Video) return;
+      track.detach();
+      camState.tracks.delete(participant.identity || 'camera');
+      renderCamStage();
+    });
+    room.on(lk.RoomEvent.Disconnected, () => {
+      $('camDot').classList.remove('on');
+      if (camState.open) $('camStatus').textContent = 'Disconnected';
+    });
+    await room.connect(cfg.url, cfg.token);
+    $('camDot').classList.add('on');
+    room.remoteParticipants.forEach((p) => {
+      p.trackPublications.forEach((pub) => { if (pub.track) addTrack(pub.track, p); });
+    });
+    renderCamStage();
+  } catch (err) {
+    $('camStatus').textContent = 'Unavailable';
+    $('camStage').innerHTML = `<span class="cam-empty">${err.message || 'Could not connect to live camera.'}</span>`;
+  }
+}
+
+function closeCam() {
+  camState.open = false;
+  $('camToggle').setAttribute('aria-expanded', 'false');
+  $('camToggle').textContent = 'Watch live';
+  $('camBody').classList.add('hidden');
+  $('camDot').classList.remove('on');
+  camState.tracks.forEach(t => { try { t.detach(); } catch (e) {} });
+  camState.tracks.clear();
+  camState.active = null;
+  if (camState.room) { try { camState.room.disconnect(); } catch (e) {} camState.room = null; }
+}
+
+$('camToggle').addEventListener('click', () => (camState.open ? closeCam() : openCam()));
 loadMenu();
 </script>
 </body>

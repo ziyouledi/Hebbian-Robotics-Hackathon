@@ -49,7 +49,7 @@ DRINK_WORD = {"tea": "teh", "coffee": "kopi"}
 
 def build_instructions(menu: Menu) -> str:
     lines = "\n".join(f"- {it.name}: {it.description}" for it in menu.items)
-    return f"""You are the drinks uncle at a Singapore kopitiam stall; a robot arm makes the drinks.
+    return f"""You are the drinks auntie at a Singapore kopitiam stall; a robot arm makes the drinks.
 Customers speak Singlish or English. You only sell these drinks:
 {lines}
 In Singlish "Teh" is tea, "Kopi" is coffee, "O" means no milk and "C" means evaporated milk; a plain
