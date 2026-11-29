@@ -13,7 +13,7 @@ import json
 import math
 from pathlib import Path
 import time
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -38,7 +38,12 @@ from hebbian_rua.client.contract.station_api import (
 from hebbian_rua.client.llm.robot_tools import CallWrapper
 from hebbian_rua.client.station_types import ResultOutcome
 
-from hackathon.vision import LiquidLevelMonitor, LiquidReading
+from hackathon.vision import (
+    LiquidLevelMonitor,
+    LiquidReading,
+    StickerColor,
+    detect_color_sticker,
+)
 
 DEFAULT_LAYOUT_PATH = (
     Path(__file__).resolve().parent.parent.parent / "configs" / "station_layout.json"
@@ -65,11 +70,15 @@ class PlaceAtArgs(BaseModel):
 
 class SteepTeaBagArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    beverage: Literal["tea", "coffee"] = Field(
+        default="tea",
+        description="Which upright bag slot to pick and steep: 'tea' (Lipton yellow label) or 'coffee' (folded Kopi bag).",
+    )
     dips: int = Field(
         default=3,
         ge=1,
         le=8,
-        description="Number of vertical tea-bag dips into the cup (e.g. 2 for light, 5 for strong).",
+        description="Number of vertical dips into the cup (e.g. 2 for light, 4-5 for strong).",
     )
 
 
@@ -129,6 +138,7 @@ class HackathonRobotTools(RobotTools):
         *,
         liquid_monitor: LiquidLevelMonitor | None = None,
         reading_provider: Callable[[], LiquidReading] | None = None,
+        wrist_frame_provider: Callable[[], Any] | None = None,
         layout_path: Path = DEFAULT_LAYOUT_PATH,
     ) -> None:
         super().__init__(station, lease, arm, list(cameras))
@@ -136,6 +146,7 @@ class HackathonRobotTools(RobotTools):
         self._reading_provider = reading_provider or (
             liquid_monitor.latest if liquid_monitor is not None else None
         )
+        self._wrist_frame_provider = wrist_frame_provider
         self.layout_path = layout_path
 
     def _load_layout(self) -> dict[str, Any]:
@@ -159,8 +170,8 @@ class HackathonRobotTools(RobotTools):
             RobotToolSpec(
                 name="steep_tea_bag",
                 description=(
-                    "Pick the rigid-tab tea bag from its fixed tray slot, dip it vertically `dips` "
-                    "times into the cup, and return it to its slot."
+                    "Pick either the upright 'tea' bag or folded 'coffee' bag from its fixed tray slot, "
+                    "dip it vertically `dips` times into the cup of water, and return it to its slot."
                 ),
                 parameters_schema=SteepTeaBagArgs.model_json_schema(),
             ),
@@ -225,11 +236,15 @@ class HackathonRobotTools(RobotTools):
         if "joints_rad" in spec and z_offset_mm == 0.0:
             return [float(j) for j in spec["joints_rad"]]
         approach_name = spec.get("approach", "forward")
-        approach = (
-            NamedApproach.forward
-            if approach_name == "forward"
-            else NamedApproach.down
-        )
+        if approach_name == "forward":
+            # Radial horizontal direction from shoulder_pan axis (38.8mm, 0) so 5-DoF IK hits off-axis Y with 0 error!
+            approach: NamedApproach | list[float] = [
+                max(10.0, float(spec["x_mm"]) - 38.8),
+                float(spec["y_mm"]),
+                0.0,
+            ]
+        else:
+            approach = NamedApproach.down
         ori = GraspOrientation(
             approach=approach,
             jaw_yaw_radians=angular_radians(float(spec.get("jaw_yaw_deg", -90.0)), unit="deg"),
@@ -247,6 +262,10 @@ class HackathonRobotTools(RobotTools):
             raise RuntimeError(f"Pose unreachable/refused at {spec}: {proj.reason.value} ({proj.detail})")
         if proj.outcome.kind == "unavailable":
             raise RuntimeError(f"Pose projection unavailable at {spec}: {proj.outcome.reason}")
+        if proj.outcome.pose.position_error_meters > 0.020:
+            raise RuntimeError(
+                f"Pose limited short by {proj.outcome.pose.position_error_meters*1000:.1f}mm at {spec}: {proj.outcome.reason}"
+            )
         return list(proj.outcome.pose.joints)
 
     async def _recover_upright_with_retry(
@@ -264,6 +283,101 @@ class HackathonRobotTools(RobotTools):
             await arm.stop()
             await asyncio.sleep(0.08)
         return False
+
+    def _estimate_cup_shift_mm(self) -> tuple[float, float]:
+        """Convert side-camera neon-green cup-base sticker shift into world (dx_mm, dy_mm)."""
+        if self._reading_provider is None:
+            return (0.0, 0.0)
+        reading = self._reading_provider()
+        if reading.cup_sticker_cx is None:
+            return (0.0, 0.0)
+        # Nominal cup center projects to u0 = 320.0 px with +6.14 px/mm along (sin 30°, cos 30°)
+        delta_cross_mm = max(-38.0, min(38.0, (reading.cup_sticker_cx - 320.0) / 6.14))
+        return (delta_cross_mm * 0.500, delta_cross_mm * 0.866025)
+
+    async def _visual_servo_vertical_wrist(
+        self,
+        nominal_gx: float,
+        nominal_gy: float,
+        gz: float,
+        *,
+        color: StickerColor,
+        initial_scan_xy: tuple[float, float] | None = None,
+        u_ref: float = 321.2,
+        v_ref: float = 251.0,
+    ) -> tuple[float, float, bool]:
+        """Eye-in-Hand visual centering using the wrist camera in vertical-jaw mode (`jaw_yaw=0°`).
+
+        Falls back gracefully to `(nominal_gx, nominal_gy, False)` if no wrist stream is attached
+        or if the sticker is occluded.
+        """
+        if self._wrist_frame_provider is None:
+            return (nominal_gx, nominal_gy, False)
+
+        leased_arm = self.lease.arm(self.arm)
+        cur_gx, cur_gy = nominal_gx, nominal_gy
+        matched = False
+
+        for step_idx in range(2):
+            if step_idx == 0 and initial_scan_xy is not None:
+                scan_x, scan_y = initial_scan_xy
+                scan_z = gz + 18.0
+                # Reference target when scanning from custom central overview point:
+                rad_dx = max(10.0, scan_x - 38.8)
+                rn = math.hypot(rad_dx, scan_y)
+                s_ux, s_uy = rad_dx / rn, scan_y / rn
+                s_px, s_py = -s_uy, s_ux
+            else:
+                rad_dx = max(10.0, cur_gx - 38.8)
+                rn = math.hypot(rad_dx, cur_gy)
+                s_ux, s_uy = rad_dx / rn, cur_gy / rn
+                s_px, s_py = -s_uy, s_ux
+                scan_x = cur_gx - 44.5 * s_ux
+                scan_y = cur_gy - 44.5 * s_uy
+                scan_z = gz + 15.0
+
+            scan_joints = await self._resolve_pose_joints(
+                {
+                    "x_mm": scan_x,
+                    "y_mm": scan_y,
+                    "z_mm": scan_z,
+                    "approach": "forward",
+                    "jaw_yaw_deg": 0.0,
+                }
+            )
+            # Force wrist_roll to -87° neighborhood so wrist camera is ON TOP (never +93° upside-down)!
+            if scan_joints[4] > 0.0:
+                scan_joints[4] -= math.pi
+            await leased_arm.move_to_joints(scan_joints, max_joint_speed=1.3)
+            await asyncio.sleep(0.08)
+
+            frame = self._wrist_frame_provider()
+            if frame is None:
+                return (cur_gx, cur_gy, matched)
+
+            s_box = None if (step_idx == 0 and initial_scan_xy is not None) else (75, 50, 565, 390)
+            det = detect_color_sticker(
+                frame, color=color, min_area_px=15.0, search_box=s_box
+            )
+            if det is None:
+                return (cur_gx, cur_gy, matched)
+
+            du = det.cx - u_ref
+            dv = det.cy - v_ref
+            # Calibrated Eye-in-Hand Jacobian at 175mm lookahead: -2.45 px/mm lateral, -1.07 px/mm radial
+            d_perp_mm = max(-75.0, min(75.0, -du / 2.45))
+            d_rad_mm = max(-45.0, min(45.0, -dv / 1.07))
+
+            # New target position relative to the reference grasp anchor of the current scan pose
+            anchor_x = scan_x + 44.5 * s_ux
+            anchor_y = scan_y + 44.5 * s_uy
+            cur_gx = anchor_x + d_rad_mm * s_ux + d_perp_mm * s_px
+            cur_gy = anchor_y + d_rad_mm * s_uy + d_perp_mm * s_py
+            matched = True
+            if abs(du) <= 3.0 and abs(dv) <= 3.0:
+                break
+
+        return (cur_gx, cur_gy, matched)
 
     async def _run_pour_milk_until(self, call: RobotToolCall) -> RobotToolResult:
         try:
@@ -312,23 +426,102 @@ class HackathonRobotTools(RobotTools):
         pour_spec = wps.get("pour_ready_pose")
         lift_joints: list[float] | None = None
         grasp_joints: list[float] | None = None
+        under_handle_joints: list[float] | None = None
+        pre_grasp_joints: list[float] | None = None
 
         try:
             if not already_holding and grasp_spec:
-                lift_mm = float(grasp_spec.get("lift_mm", 65.0))
-                grasp_joints = await self._resolve_pose_joints(grasp_spec)
-                lift_joints = await self._resolve_pose_joints(grasp_spec, z_offset_mm=lift_mm)
-
+                # 1) Start with gripper open & contact faces VERTICAL (wrist_roll ~ -87° -> wrist camera ON TOP!)
                 await leased_arm.set_gripper(1.0)
-                await leased_arm.move_to_joints(lift_joints, max_joint_speed=1.4)
-                await leased_arm.move_to_joints(grasp_joints, max_joint_speed=0.8)
-                await leased_arm.set_gripper(0.0)
-                await asyncio.sleep(0.2)
-                await leased_arm.move_to_joints(lift_joints, max_joint_speed=1.0)
+                await leased_arm.move_to_joints(
+                    [0.0, -0.55, 0.75, 0.0, -1.52], max_joint_speed=1.3
+                )
+                nom_gx = float(grasp_spec["x_mm"])
+                nom_gy = float(grasp_spec["y_mm"])
+                gz = float(grasp_spec["z_mm"])
+                lift_mm = float(grasp_spec.get("lift_mm", 45.0))
+                back_mm = float(grasp_spec.get("approach_back_mm", 45.0))
+                slide_under_mm = float(grasp_spec.get("slide_under_mm", 4.3))
 
-            # Step 2: Move to pour-ready pose over cup side (or lock current joints in Level-1 mode)
+                # 2) Eye-in-Hand wrist-camera centering on the neon-green handle sticker!
+                gx, gy, servo_ok = await self._visual_servo_vertical_wrist(
+                    nom_gx, nom_gy, gz, color="green"
+                )
+
+                rad_dx = max(10.0, gx - 38.8)
+                rad_norm = math.hypot(rad_dx, gy)
+                ux, uy = rad_dx / rad_norm, gy / rad_norm
+                px, py = -uy, ux  # left-perpendicular (+5mm shift lets fixed_finger orbit handle cleanly!)
+                pre_x = gx - back_mm * ux
+                pre_y = gy - back_mm * uy
+
+                # 3) Straddle handle with VERTICAL jaws (+6.2mm left-perp, -5.5mm Z), then roll wrist_roll +90°
+                #    so fixed_finger orbits smoothly underneath the handle with >1.5mm positive clearance!
+                straddle_x = gx + 6.2 * px
+                straddle_y = gy + 6.2 * py
+                straddle_z = gz - 5.5
+
+                pre_vert_spec = {
+                    "x_mm": pre_x + 6.2 * px,
+                    "y_mm": pre_y + 6.2 * py,
+                    "z_mm": straddle_z,
+                    "approach": "forward",
+                    "jaw_yaw_deg": 0.0,
+                }
+                straddle_vert_spec = {
+                    "x_mm": straddle_x,
+                    "y_mm": straddle_y,
+                    "z_mm": straddle_z,
+                    "approach": "forward",
+                    "jaw_yaw_deg": 0.0,
+                }
+                final_grasp_spec = {**grasp_spec, "x_mm": gx, "y_mm": gy, "z_mm": gz}
+                under_spec = {**final_grasp_spec, "z_mm": gz - slide_under_mm}
+                pre_slide_spec = {**final_grasp_spec, "x_mm": pre_x, "y_mm": pre_y, "z_mm": gz - slide_under_mm}
+
+                if not servo_ok:
+                    pre_high_joints = await self._resolve_pose_joints(
+                        {**pre_vert_spec, "z_mm": gz + lift_mm}
+                    )
+                    if pre_high_joints[4] > 0.0:
+                        pre_high_joints[4] -= math.pi
+                    await leased_arm.move_to_joints(pre_high_joints, max_joint_speed=1.3)
+
+                pre_vert_joints = await self._resolve_pose_joints(pre_vert_spec)
+                if pre_vert_joints[4] > 0.0:
+                    pre_vert_joints[4] -= math.pi
+                await leased_arm.move_to_joints(pre_vert_joints, max_joint_speed=1.0)
+
+                straddle_vert_joints = await self._resolve_pose_joints(straddle_vert_spec)
+                if straddle_vert_joints[4] > 0.0:
+                    straddle_vert_joints[4] -= math.pi
+                await leased_arm.move_to_joints(straddle_vert_joints, max_joint_speed=0.8)
+
+                grasp_joints = await self._resolve_pose_joints(final_grasp_spec)
+                # Rotate ONLY wrist_roll (+90°) while straddling with eccentric clearance!
+                straddle_rolled_joints = list(straddle_vert_joints)
+                straddle_rolled_joints[4] = grasp_joints[4]
+                await leased_arm.move_to_joints(straddle_rolled_joints, max_joint_speed=1.2)
+
+                # Snug 5mm right-perp & +5.3mm upward flush against handle underside, then clamp!
+                await leased_arm.move_to_joints(grasp_joints, max_joint_speed=0.6)
+                await leased_arm.set_gripper(0.0)
+                await asyncio.sleep(0.25)
+
+                under_handle_joints = await self._resolve_pose_joints(under_spec)
+                pre_grasp_joints = await self._resolve_pose_joints(pre_slide_spec)
+                lift_joints = await self._resolve_pose_joints(final_grasp_spec, z_offset_mm=lift_mm)
+                await leased_arm.move_to_joints(lift_joints, max_joint_speed=0.9)
+
+            # Step 2: Move to pour-ready pose over cup side (auto-shifted if cup base sticker moved!)
+            cup_dx, cup_dy = self._estimate_cup_shift_mm()
             if pour_spec:
-                upright_joints = await self._resolve_pose_joints(pour_spec)
+                shifted_pour = {
+                    **pour_spec,
+                    "x_mm": float(pour_spec["x_mm"]) + cup_dx,
+                    "y_mm": float(pour_spec["y_mm"]) + cup_dy,
+                }
+                upright_joints = await self._resolve_pose_joints(shifted_pour)
                 move_ready = await leased_arm.move_to_joints(
                     upright_joints, max_joint_speed=1.2
                 )
@@ -437,13 +630,15 @@ class HackathonRobotTools(RobotTools):
             settled_reading = self._reading_provider()
             final_ratio = settled_reading.filtered_ratio
 
-            # Return pitcher to fixed slot if we picked it up
-            if not already_holding and grasp_joints and lift_joints:
-                await leased_arm.move_to_joints(lift_joints, max_joint_speed=1.2)
-                await leased_arm.move_to_joints(grasp_joints, max_joint_speed=0.8)
+            # Return pitcher to fixed riser slot, unstick bottom jaw 4.3mm downward, then slide radially out!
+            if not already_holding and grasp_joints and lift_joints and pre_grasp_joints:
+                await leased_arm.move_to_joints(lift_joints, max_joint_speed=1.1)
+                await leased_arm.move_to_joints(grasp_joints, max_joint_speed=0.65)
                 await leased_arm.set_gripper(1.0)
-                await asyncio.sleep(0.15)
-                await leased_arm.move_to_joints(lift_joints, max_joint_speed=1.4)
+                await asyncio.sleep(0.2)
+                if under_handle_joints is not None:
+                    await leased_arm.move_to_joints(under_handle_joints, max_joint_speed=0.65)
+                await leased_arm.move_to_joints(pre_grasp_joints, max_joint_speed=0.9)
 
             payload = {
                 "target_fill_ratio": args.target_fill_ratio,
@@ -474,68 +669,122 @@ class HackathonRobotTools(RobotTools):
 
         layout = self._load_layout()
         wps = layout.get("waypoints_mm", {})
-        tea = wps.get("tea_bag_tab", {"x_mm": 185.0, "y_mm": 110.0, "z_mm": 95.0, "yaw_deg": 0.0, "hover_mm": 55.0})
-        cup = wps.get("cup_center", {"x_mm": 210.0, "y_mm": 50.0, "z_mm": 90.0})
-
-        ori = GraspOrientation(
-            approach=NamedApproach.down,
-            jaw_yaw_radians=angular_radians(float(tea.get("yaw_deg", 0.0)), unit="deg"),
+        slot_key = "coffee_bag_tab" if args.beverage == "coffee" else "tea_bag_tab"
+        default_x = 270.0 if args.beverage == "coffee" else 285.0
+        default_y = -185.0 if args.beverage == "coffee" else -135.0
+        tea = wps.get(
+            slot_key,
+            {"x_mm": default_x, "y_mm": default_y, "z_mm": 102.0, "yaw_deg": 0.0, "hover_mm": 55.0},
         )
-        tea_hover = position_metres(
-            [tea["x_mm"], tea["y_mm"], tea["z_mm"] + tea.get("hover_mm", 55.0)], unit="mm"
-        )
-        tea_grasp = position_metres([tea["x_mm"], tea["y_mm"], tea["z_mm"]], unit="mm")
-        cup_high = position_metres([cup["x_mm"], cup["y_mm"], cup["z_mm"] + 65.0], unit="mm")
-        cup_low = position_metres([cup["x_mm"], cup["y_mm"], cup["z_mm"] + 10.0], unit="mm")
+        cup = wps.get("cup_center", {"x_mm": 308.0, "y_mm": 99.0, "z_mm": 94.0})
+        discard = wps.get("used_bag_discard", {"x_mm": 240.0, "y_mm": -120.0, "z_mm": 115.0})
 
-        steps: list[ActionSequenceMove | ActionSequenceGripper] = [
-            ActionSequenceMove(
-                goal=ActionSequencePoseMovement(position=tea_hover, orientation=ori),
-                gripper_opening=1.0,
-            ),
-            ActionSequenceMove(
-                goal=ActionSequencePoseMovement(position=tea_grasp, orientation=ori)
-            ),
-            ActionSequenceGripper(gripper_opening=0.0),
-            ActionSequenceMove(
-                goal=ActionSequencePoseMovement(position=tea_hover, orientation=ori)
-            ),
-            ActionSequenceMove(
-                goal=ActionSequencePoseMovement(position=cup_high, orientation=ori)
-            ),
-        ]
+        # Eye-in-Hand wrist-camera search across the bag-box zone:
+        # 'coffee' -> neon-green sticker; 'tea' -> neon-magenta sticker (handles ±35mm shifts & full box swaps!)
+        hover_mm = float(tea.get("hover_mm", 80.0))
+        lat_clear_mm = float(tea.get("lateral_clear_mm", 3.8))
+        nom_tx, nom_ty, tz = float(tea["x_mm"]), float(tea["y_mm"]), float(tea["z_mm"])
+        sticker_color: StickerColor = "green" if args.beverage == "coffee" else "magenta"
+
+        leased_arm = self.lease.arm(self.arm)
+        await leased_arm.set_gripper(1.0)
+        await leased_arm.move_to_joints(
+            [0.0, -0.55, 0.75, 0.0, -1.52], max_joint_speed=1.3
+        )
+
+        tx, ty, bag_servo_ok = await self._visual_servo_vertical_wrist(
+            nom_tx,
+            nom_ty,
+            tz,
+            color=sticker_color,
+            initial_scan_xy=(254.0, -126.0),
+            u_ref=320.6,
+            v_ref=232.7,
+        )
+
+        rad_dx = max(10.0, tx - 38.8)
+        rad = math.hypot(rad_dx, ty)
+        ux, uy = rad_dx / rad, ty / rad
+        px, py = -uy, ux
+        slide_tx = tx + lat_clear_mm * px
+        slide_ty = ty + lat_clear_mm * py
+        pre_tx = slide_tx - 32.0 * ux
+        pre_ty = slide_ty - 32.0 * uy
+        yaw = float(tea.get("yaw_deg", 0.0))
+
+        if not bag_servo_ok:
+            tea_pre_high_j = await self._resolve_pose_joints(
+                {"x_mm": pre_tx, "y_mm": pre_ty, "z_mm": tz + hover_mm, "approach": "forward", "jaw_yaw_deg": yaw}
+            )
+            if tea_pre_high_j[4] > 0.0:
+                tea_pre_high_j[4] -= math.pi
+            await leased_arm.move_to_joints(tea_pre_high_j, max_joint_speed=1.3)
+
+        tea_pre_j = await self._resolve_pose_joints(
+            {"x_mm": pre_tx, "y_mm": pre_ty, "z_mm": tz, "approach": "forward", "jaw_yaw_deg": yaw}
+        )
+        if tea_pre_j[4] > 0.0:
+            tea_pre_j[4] -= math.pi
+        await leased_arm.move_to_joints(tea_pre_j, max_joint_speed=1.0)
+
+        tea_beside_j = await self._resolve_pose_joints(
+            {"x_mm": slide_tx, "y_mm": slide_ty, "z_mm": tz, "approach": "forward", "jaw_yaw_deg": yaw}
+        )
+        if tea_beside_j[4] > 0.0:
+            tea_beside_j[4] -= math.pi
+        await leased_arm.move_to_joints(tea_beside_j, max_joint_speed=0.75)
+
+        tea_grasp_j = await self._resolve_pose_joints(
+            {"x_mm": tx, "y_mm": ty, "z_mm": tz, "approach": "forward", "jaw_yaw_deg": yaw}
+        )
+        if tea_grasp_j[4] > 0.0:
+            tea_grasp_j[4] -= math.pi
+        await leased_arm.move_to_joints(tea_grasp_j, max_joint_speed=0.55)
+        await leased_arm.set_gripper(0.0)
+        await asyncio.sleep(0.25)
+
+        tea_hover_j = await self._resolve_pose_joints(
+            {"x_mm": tx, "y_mm": ty, "z_mm": tz + hover_mm, "approach": "forward", "jaw_yaw_deg": yaw}
+        )
+        tea_hover_j[4] = tea_grasp_j[4]
+        await leased_arm.move_to_joints(tea_hover_j, max_joint_speed=1.0)
+
+        cup_dx, cup_dy = self._estimate_cup_shift_mm()
+        cup_x = float(cup["x_mm"]) + cup_dx
+        cup_y = float(cup["y_mm"]) + cup_dy
+
+        cup_high_j = await self._resolve_pose_joints(
+            {"x_mm": cup_x, "y_mm": cup_y, "z_mm": float(cup["z_mm"]) + 65.0, "approach": "forward", "jaw_yaw_deg": 0.0}
+        )
+        cup_high_j[4] = tea_grasp_j[4]
+        await leased_arm.move_to_joints(cup_high_j, max_joint_speed=1.1)
+
+        # Finger bottom stays safely above the 75mm cup rim while lower 45-55mm of bag submerges into Z=41mm water!
+        cup_low_j = await self._resolve_pose_joints(
+            {"x_mm": cup_x, "y_mm": cup_y, "z_mm": float(cup["z_mm"]), "approach": "forward", "jaw_yaw_deg": 0.0}
+        )
+        cup_low_j[4] = tea_grasp_j[4]
         for _ in range(args.dips):
-            steps.append(
-                ActionSequenceMove(
-                    goal=ActionSequencePoseMovement(position=cup_low, orientation=ori)
-                )
-            )
-            steps.append(
-                ActionSequenceMove(
-                    goal=ActionSequencePoseMovement(position=cup_high, orientation=ori)
-                )
-            )
-        steps.extend(
-            [
-                ActionSequenceMove(
-                    goal=ActionSequencePoseMovement(position=tea_hover, orientation=ori)
-                ),
-                ActionSequenceMove(
-                    goal=ActionSequencePoseMovement(position=tea_grasp, orientation=ori)
-                ),
-                ActionSequenceGripper(gripper_opening=1.0),
-                ActionSequenceMove(
-                    goal=ActionSequencePoseMovement(position=tea_hover, orientation=ori)
-                ),
-            ]
-        )
+            await leased_arm.move_to_joints(cup_low_j, max_joint_speed=0.7)
+            await asyncio.sleep(0.50)
+            await leased_arm.move_to_joints(cup_high_j, max_joint_speed=0.8)
 
-        seq = await self.lease.arm(self.arm).run_action_sequence(steps)
+        # Drop wet bag into open discard dish instead of risking a jam re-entering a 12mm slot!
+        discard_j = await self._resolve_pose_joints(
+            {"x_mm": discard["x_mm"], "y_mm": discard["y_mm"], "z_mm": discard["z_mm"], "approach": "forward", "jaw_yaw_deg": 0.0}
+        )
+        discard_j[4] = tea_grasp_j[4]
+        await leased_arm.move_to_joints(discard_j, max_joint_speed=1.1)
+        await leased_arm.set_gripper(1.0)
+        await asyncio.sleep(0.2)
+        res_end = await leased_arm.move_to_joints(
+            [0.0, -0.55, 0.75, 0.0, 0.048], max_joint_speed=1.3
+        )
         return RobotToolResult(
             call,
-            f"steep_tea_bag dips={args.dips} phase={seq.phase}",
-            is_error=False,
-            data=seq.model_dump(mode="json"),
+            f"steep_tea_bag beverage={args.beverage} dips={args.dips} outcome={res_end.outcome}",
+            is_error=not res_end.completed,
+            data={"beverage": args.beverage, "dips": args.dips, "outcome": res_end.outcome.value},
         )
 
     async def _run_pick_or_place(

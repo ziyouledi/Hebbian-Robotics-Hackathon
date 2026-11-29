@@ -1,53 +1,69 @@
 {
   "cup_roi": {
-    "x_left": 480,
-    "y_rim": 180,
-    "x_right": 800,
-    "y_bottom": 620,
+    "x_left": 225,
+    "y_rim": 66,
+    "x_right": 415,
+    "y_bottom": 402,
     "center_width_ratio": 0.50
   },
   "pour_control": {
     "already_holding_pitcher": false,
     "pour_direction_sign": 1.0,
     "max_tilt_deg": 105.0,
-    "coarse_speed_rad_s": 0.16,
+    "coarse_speed_rad_s": 0.20,
     "enable_two_stage_slowdown": true,
-    "slow_zone_margin": 0.10,
-    "trickle_above_onset_deg": 4.5,
-    "trickle_speed_rad_s": 0.04,
-    "lead_offset_delta": 0.02,
+    "slow_zone_margin": 0.12,
+    "trickle_above_onset_deg": 2.5,
+    "trickle_speed_rad_s": 0.03,
+    "lead_offset_delta": 0.05,
     "upright_speed_rad_s": 2.0,
-    "max_pour_seconds": 22.0,
+    "max_pour_seconds": 25.0,
     "max_invalid_vision_frames": 8,
-    "default_tea_baseline_ratio": 0.35
+    "default_tea_baseline_ratio": 0.50
   },
   "waypoints_mm": {
     "pitcher_handle_grasp": {
-      "x_mm": 295.0,
-      "y_mm": -55.0,
-      "z_mm": 100.0,
+      "x_mm": 322.6,
+      "y_mm": -42.1,
+      "z_mm": 103.8,
       "approach": "forward",
       "jaw_yaw_deg": 90.0,
-      "lift_mm": 45.0
+      "lift_mm": 45.0,
+      "approach_back_mm": 45.0,
+      "slide_under_mm": 4.3
     },
     "pour_ready_pose": {
-      "x_mm": 295.0,
-      "y_mm": 0.0,
-      "z_mm": 140.0,
+      "x_mm": 272.0,
+      "y_mm": 56.0,
+      "z_mm": 146.0,
       "approach": "forward",
       "jaw_yaw_deg": 90.0
     },
     "cup_center": {
-      "x_mm": 295.0,
-      "y_mm": 65.0,
-      "z_mm": 90.0
+      "x_mm": 289.0,
+      "y_mm": 95.0,
+      "z_mm": 93.0
+    },
+    "used_bag_discard": {
+      "x_mm": 240.0,
+      "y_mm": -120.0,
+      "z_mm": 115.0
+    },
+    "coffee_bag_tab": {
+      "x_mm": 303.2,
+      "y_mm": -119.5,
+      "z_mm": 102.0,
+      "yaw_deg": 0.0,
+      "hover_mm": 80.0,
+      "lateral_clear_mm": 4.0
     },
     "tea_bag_tab": {
-      "x_mm": 185.0,
-      "y_mm": 110.0,
-      "z_mm": 95.0,
+      "x_mm": 282.5,
+      "y_mm": -176.6,
+      "z_mm": 96.0,
       "yaw_deg": 0.0,
-      "hover_mm": 55.0
+      "hover_mm": 80.0,
+      "lateral_clear_mm": 3.5
     }
   }
 }
