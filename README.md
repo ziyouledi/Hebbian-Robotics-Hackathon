@@ -13,6 +13,23 @@ cp .env.example .env
 # Fill in GEMINI_API_KEY in .env
 ```
 
+### Liquid Segmentation Weights (optional)
+
+The vision pipeline (`src/hackathon/vision.py`) auto-loads a LabPics-trained liquid segmentation model from `artifacts/liquid_seg.onnx` when present. Weights are **not** in Git; download them from the GitHub Release:
+
+```bash
+gh release download liquid-seg-v1 -R ziyouledi/Hebbian-Robotics-Hackathon -D artifacts/
+shasum -a 256 artifacts/liquid_seg.onnx
+# expect 23e1e3e22dcbabc4aa33bf906ac9db0609e8958ca5eb35334c66ff38d4686ea1
+```
+
+Without the file, `mode="auto"` falls back to blue-backdrop / reference detection.
+
+- Model: ResNet18 U-Net, input `1x3x256x256` → mask `1x1x256x256`, ONNX opset 17 (53.5 MB)
+- Trained on real LabPics Medical photos ([Zenodo 4736111](https://zenodo.org/records/4736111)): val IoU 0.639, Dice 0.780, meniscus-height MAE 10.95%
+- ~24 ms / frame on Mac CPU (OpenCV DNN)
+- Provenance and full metrics: `configs/labpics_liquid_metrics.json`. To retrain, see `scripts/train_labpics_liquid.py` and `slurm/train_labpics_liquid.sbatch` (the dataset downloads automatically from Zenodo).
+
 ### Run the Gemini Agent
 
 Start a local RUA station (`rua serve ...`), then run:
