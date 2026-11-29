@@ -1,5 +1,24 @@
 # Barista-101: 2-minute demo video script
 
+## Recorded fallback video (ready)
+
+`~/data/hebbian-demo/submission_demo.mp4` (local file, not in Git; 2:57, 1920x1080, overhead and wrist cameras
+side by side at 2x speed):
+
+| Video time | Content | Source recording (time of day) |
+|---|---|---|
+| 0:00-0:04 | Title card: "Barista-101: Gemini-guided SO-101: 1) coffee bag into cup 2) pour 120 degrees & return" | - |
+| 0:04-1:58 | Run B1: taught-pose pick of the coffee bag, stepped lift, carry, release into the clear cup | `20261129-155420_taskB_bag_*` 15:57:48-16:01:36 |
+| 1:58-2:57 | Run A10: black cup grasp (grip gate: opening >= 0.018 + `stopped_short`), carry, wrist_roll LEFT +119.6 degrees measured, return, put back with open-guard | `20261129-160927_taskA9_pour_*` 16:13:24-16:15:22 |
+
+Real results to narrate: the cup pour succeeded three times (A10, A11, A13; A13 stopped holding the cup about 1 mm
+above its spot when IK rejected the last put-back step). The bag drop succeeded (B1). The Gemini planner works
+(order -> plan). Gemini scene locate takes about 3.7 s with `gemini-3.8-flash`, and its coordinates are logged in
+`motions/gemini_log/`. Honest limitation: without a fresh calibration the pixel-to-robot mapping is 25-50 mm off, so
+the runs used taught poses with human-in-the-loop corrections.
+
+## Original shot plan (live shoot)
+
 **Cameras:**
 
 - **OV:** the overhead phone, LiveKit `overview-2`. Record it on the phone, or screen-record it from the jog page or
@@ -37,5 +56,5 @@ Total time: about 120 s. Times are targets; trim in the edit.
   lease.
 - If the overhead phone gets bumped, `BumpDetector` aborts with "overview camera moved?". Re-run
   `scripts/ov_calib.py 105 92` [MOVES] before continuing.
-- TODO: confirm which take of the pour (shot 6) is usable, or replace it with the dry-run and gate-abort footage.
+- Shot 6 (pour): use run A10 (16:13:24-16:15:22 in `20261129-160927_taskA9_pour_*`); A11 (16:16:50-16:18:40) is a backup take.
 - TODO: add team names to the end card.

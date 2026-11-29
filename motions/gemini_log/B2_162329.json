@@ -1,0 +1,97 @@
+{
+ "run": "B2",
+ "time": "2026-11-29 16:23:35",
+ "model": "gemini-3.8-flash",
+ "latency_s": 3.9,
+ "error": null,
+ "objects": {
+  "handle_strip": {
+   "px": [
+    669.4,
+    203.8
+   ],
+   "conf": 0.7,
+   "xy_pred": [
+    290.2,
+    -76.7
+   ]
+  },
+  "black_cup": {
+   "px": [
+    629.8,
+    121.0
+   ],
+   "conf": 0.9,
+   "xy_pred": [
+    322.6,
+    -114.4
+   ]
+  },
+  "cup_opening": {
+   "px": [
+    595.2,
+    418.3
+   ],
+   "conf": 0.9,
+   "xy_pred": [
+    269.7,
+    35.6
+   ]
+  },
+  "pink_plate": {
+   "px": [
+    606.7,
+    444.2
+   ],
+   "conf": 0.95,
+   "xy_pred": [
+    259.9,
+    47.4
+   ]
+  },
+  "coffee_bag": {
+   "px": [
+    458.2,
+    553.0
+   ],
+   "conf": 0.9,
+   "xy_pred": [
+    289.3,
+    113.5
+   ]
+  }
+ },
+ "hsv_strip_px": [
+  693.6,
+  158.6
+ ],
+ "hsv_strip_xy_pred": [
+  291.5,
+  -101.1
+ ],
+ "homography": "motions/ovcal/homography_cam2_fromlogs.json",
+ "actual": {
+  "grasp_tool_mm": null,
+  "pour_tool_mm": null,
+  "grasp_ok": null
+ },
+ "relative_bag": {
+  "ref_px": [
+   454.4,
+   583.9200000000001
+  ],
+  "ref": "cup_grasp teach record gemini coffee_bag (15:36, bag on rack)",
+  "dpx": [
+   3.8,
+   -30.9
+  ],
+  "dxy_mm": [
+   5.4,
+   -15.6
+  ],
+  "taught_bag_grasp_xy": [
+   317.5,
+   139.2
+  ]
+ }
+}

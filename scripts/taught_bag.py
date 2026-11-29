@@ -54,14 +54,24 @@ def main():
     ap.add_argument("--drop-pose", default="bag_drop", help="taught pose to drop at ('' = grasp and hold only)")
     ap.add_argument("--open", type=float, default=0.6)
     ap.add_argument("--from-hold", action="store_true", help="bag already held: carry to --drop-pose and release")
+    ap.add_argument("--top-z", type=float, default=110.0, help="highest z of the taught grasp orientation (reach limit)")
+    ap.add_argument("--grasp-pose", default="bag_grasp", help="pose name in poses.json (bag_grasp2 = hand-corrected)")
+    ap.add_argument("--retract-mm", type=float, default=0.0, help="after the lift, retract this far back along the approach before rising")
+    ap.add_argument("--shift-xy", default="", help="shift the taught bag grasp by dx,dy mm")
     ap.add_argument("--drop-above", type=float, default=20.0)
     a = ap.parse_args()
     T.DRY = a.dry_run
     out = Path(f"/tmp/rua-agent/taught/{a.run}"); out.mkdir(parents=True, exist_ok=True)
     T.LOGF = open(out / "log.txt", "a")
     P = {p["pose"]: p for p in json.loads((ROOT / a.poses).read_text())["poses"]}
-    B = P["bag_grasp"]
+    B = P[a.grasp_pose]
     b, ob = B["tool"]["position_mm"], B["tool"]["orientation"]
+    if a.shift_xy:                              # e.g. Gemini relative correction; approach re-aimed radially (5-DOF)
+        sx, sy = (float(v) for v in a.shift_xy.split(","))
+        b = [b[0] + sx, b[1] + sy, b[2]]
+        hz = math.hypot(*ob["approach"][:2]); rx, ry = b[0] - T.PAN[0], b[1] - T.PAN[1]; rn = math.hypot(rx, ry)
+        ob = dict(ob, approach=[hz * rx / rn, hz * ry / rn, ob["approach"][2]])
+        log(f"bag grasp shifted by ({sx}, {sy}) -> {b}, approach {ob['approach']}")
     hold = [float(v) for v in a.hold.split(",")]
     lifts = [float(v) for v in a.lift_z.split(",")]
     res = {"run": a.run, "result": None}
@@ -70,8 +80,16 @@ def main():
         log(f"start {cur}; bag_grasp {b} opening(taught) {B['gripper_opening']}")
         yaw = ob["jaw_yaw_degrees"]
         tin = [([b[0], b[1], 150.0], tilt_o(b[0], b[1], 60, yaw)), ([b[0], b[1], 130.0], tilt_o(b[0], b[1], 40, yaw)),
-               ([b[0], b[1], 110.0], ob)]
-        tout = [([b[0], b[1], 120.0], tilt_o(b[0], b[1], 40, yaw)), ([b[0], b[1], 140.0], tilt_o(b[0], b[1], 50, yaw)),
+               ([b[0], b[1], a.top_z], ob)]
+        rb = b
+        pre_out = []
+        if a.retract_mm:                          # B4: retract straight back along the approach at the lift top, then rise
+            hz_ = math.hypot(*ob["approach"][:2]); ux_, uy_ = ob["approach"][0] / hz_, ob["approach"][1] / hz_
+            rb = [b[0] - a.retract_mm * ux_, b[1] - a.retract_mm * uy_, b[2]]
+            rx_, ry_ = rb[0] - T.PAN[0], rb[1] - T.PAN[1]; rn_ = math.hypot(rx_, ry_)
+            ob_r = dict(ob, approach=[hz_ * rx_ / rn_, hz_ * ry_ / rn_, ob["approach"][2]])
+            pre_out = [([rb[0], rb[1], lifts[-1]], ob_r)]
+        tout = pre_out + [([rb[0], rb[1], 120.0], tilt_o(rb[0], rb[1], 40, yaw)), ([rb[0], rb[1], 140.0], tilt_o(rb[0], rb[1], 50, yaw)),
                 ([285.0, 110.0, 160.0], tilt_o(285.0, 110.0, 60, yaw)), (hold[:3], tilt_o(hold[0], hold[1], hold[3], yaw))]
         for k, (p_, o_) in enumerate(tin):
             T.preview(p_, o_, f"in{k}")

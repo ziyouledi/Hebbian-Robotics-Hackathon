@@ -21,6 +21,20 @@ dropped it into a clear cup that Gemini had located, with no human help. Each mo
 first, its `CommandResult` is inspected, and a slip check follows. Our goal is "make me a coffee": Gemini plans a
 sequence of these skills and the arm carries it out.
 
+**Final results (real arm, 29 Nov afternoon):** from hand-taught poses, the arm poured from the black cup three
+times (runs A10, A11 and A13): grasp, carry, rotate wrist_roll LEFT by a measured +119.6 degrees over the clear cup,
+and return. It also dropped the coffee bag into the clear cup (run B1). The Gemini planner turns an order into a
+plan over `tasks/*.json`. Gemini scene locate takes about 3.7 s and its coordinates are logged, but without a fresh
+calibration its pixel-to-robot mapping is 25-50 mm off, so the final runs used taught poses with human-in-the-loop
+corrections (see "Honest limitations").
+
+## Demo video
+
+`~/data/hebbian-demo/submission_demo.mp4` (local file, kept out of Git; 2:57, 1920x1080). It is cut from the
+recordings in `~/data/hebbian-demo/`: a title card, then run B1 (coffee bag into the clear cup, 15:57:48-16:01:36),
+then run A10 (black cup grasp, carry, LEFT 120 degree pour, return, 16:13:24-16:15:22). Each segment shows the
+overhead camera next to the wrist camera at 2x speed, with the recorder's timestamp overlay.
+
 ## Problem
 
 A hobby-grade 5-DOF arm with an oblique phone camera makes precise manipulation hard. We hit four problems:
@@ -125,8 +139,10 @@ A hobby-grade 5-DOF arm with an oblique phone camera makes precise manipulation 
   run used this to find its drop target.
 - **Agent tools.** `src/hackathon/real/tools.py` exposes `locate_object`, `grasp_object` and `place_object` as
   RUA `RobotTools` for a Gemini agent. The sim agent (`src/hackathon/agent.py`) uses the
-  `GeminiInteractionRobotTools` from `hebbian_rua.client.llm.gemini`. Planning on the real arm ("make me a coffee" -> skill sequence) is
-  *in progress / next*.
+  `GeminiInteractionRobotTools` from `hebbian_rua.client.llm.gemini`. - **Planner.** Gemini turns an order or instruction into a plan over `tasks/*.json`, which `run_task` executes.
+  Only kopi is supported today.
+- **Coordinate log.** Before each taught-pose run, the Gemini scene locate is logged against the pose actually
+  used (`motions/gemini_log/*.json`, `README.md`). This is how we measured the 25-50 mm mapping error.
 
 ## How RUA is used
 
@@ -157,14 +173,30 @@ A hobby-grade 5-DOF arm with an oblique phone camera makes precise manipulation 
 | Cup grasp and place on raised platform (MacBook box, 67 mm) (`scripts/grasp_handle_ov.py --place-to`; task-runner version `tasks/cup_to_macbook.json` in progress) | Done | Surface z 67 mm. Destination tool XY (326.6, -128.0). The set-down lowers in steps and detects contact. 1/1 (run 9). TODO: place error (not measured). |
 | Coffee drip bag: pick from rack, drop into clear cup (`scripts/grasp_bag.py`, `tasks/bag_into_cup.json`) | Done, fully autonomous | Tilted top-down pinch. Descent in 5 mm steps on measured z, never more than 12 mm below the target. Sag feed-forward 8 mm. The drop cup is located by Gemini. 1/1 autonomous, about 50 s end to end. An earlier attempt was aborted before the grasp because of descent sag, which led to the measured-z descent. |
 | Gemini scene localisation (`scripts/gemini_locate.py`) | Done | `gemini-3.8-flash`, thinking off: about 3-5 s per call, 1-6 px error. With default thinking, `gemini-4-neon` took 14-23 s, and one call without a timeout took 77 s. |
-| Pour: grasp black cup, carry over clear cup, tilt, return (`scripts/grasp_handle_ov.py --pour-at`, `tasks/pour_black_cup.json`) | In progress | Safety gates added: the advance aborts if the strip moves more than 3 mm (`--strip-move-mm`); a lateral re-centre runs if the handle fraction in the jaw is below 0.3 (`--frac-min`); a post-lift check puts the cup back if the opening drops by more than 0.004 (`--max-open-drop`). In pour run 3 the cup slipped during the carry. Pour run 2 was aborted by a gate before closing. The pour command is `--pour-at 248.8,-3.3,160`, computed from the clear cup located by Gemini at (289, -4). The pour height and yaws (137 -> 182) are estimates. No complete pour has been logged yet. |
+| **Taught-pose cup pour** (`scripts/taught_cup_to_plate.py --grasp-pose cup_grasp_a10 --lift-test --pour-ccw 120 --pour-left-mm 10`) | **Done, 3 pours** (A10, A11, A13) | Grasp from the hand-taught pose `cup_grasp_a10`. Grip gate: the close must return `stopped_short` with opening >= 0.018 (A10 0.0356, A11 0.0363, A13 0.0207), plus a test lift checked on the wrist camera. Carry to the pour pose about 10 mm to the gripper's left of the clear cup (measured tool (253.0, -4.7, 204)), then rotate wrist_roll LEFT in 30 degree steps. The measured deltas were 29.6 / 59.6 / 89.7 / **119.6** degrees. Return and put back in steps. The open-guard opens the gripper only once the cup is measured back at its spot. A10 and A11 finished with `POURED_AND_RETURNED` (A10 16:13:29-16:15:18). In A13 the cup was lowered to within about 1 mm of its spot, but the last put-back step was rejected by IK (jaw yaw not reachable), so the script aborted while still holding the cup and did not release it blindly. |
+| **Taught-pose bag drop** (`scripts/taught_bag.py`) | **Done** (B1) | 15:57-16:01. Taught `bag_grasp`; the close returned `stopped_short` at opening 0.0712. Stepped lift with increasing tilt, hold, then carry to the pre-drop pose (measured (295.2, 12.5, 160.8)). The user confirmed the release, the gripper opened, and the bag landed inside the clear cup. The drop pose is saved as `bag_drop` in `motions/teach/teach1/poses.json`. `scripts/demo_full.sh` chains bag drop then pour. |
+| Gemini planner: order -> plan (`tasks/*.json` -> `run_task`) | Done | Gemini picks a sequence of tasks for an order or instruction. Only kopi is supported today; any other drink gets an empty plan. |
+| Gemini locate logged against taught grasps (`motions/gemini_log/`) | Done (measured) | `gemini-3.8-flash`, about 3.7 s per scene locate. The predicted grasp XY differed from the actual taught grasp by 25 mm (A10) and 36 mm (A11), and up to about 50 mm overall, because the overview calibration was stale after the camera moved. |
+| Pour: grasp black cup, carry over clear cup, tilt, return (`scripts/grasp_handle_ov.py --pour-at`, `tasks/pour_black_cup.json`) | Superseded by the taught-pose pour above | Safety gates added: the advance aborts if the strip moves more than 3 mm (`--strip-move-mm`); a lateral re-centre runs if the handle fraction in the jaw is below 0.3 (`--frac-min`); a post-lift check puts the cup back if the opening drops by more than 0.004 (`--max-open-drop`). In pour run 3 the cup slipped during the carry. Pour run 2 was aborted by a gate before closing. The pour command is `--pour-at 248.8,-3.3,160`, computed from the clear cup located by Gemini at (289, -4). The pour height and yaws (137 -> 182) are estimates. No complete pour has been logged yet. |
 | Declarative task runner (`scripts/run_task.py`) | In progress | `--offline` (fake arm), `--dry-run`, `--until`, `--from` resume. Tasks are JSON (YAML if PyYAML is installed). |
 | Auto camera calibration (`scripts/auto_calib.py`) | In progress (not yet in repo) | Manual `scripts/ov_calib.py` works today. |
-| "Make me a coffee" Gemini planning | Vision / next | - |
+| "Make me a coffee" end to end (planner -> taught-pose bag drop + pour) | Planner done; live full flow being attempted at the deadline | `scripts/demo_full.sh` chains B then A. The demo video is the fallback. |
 | Sim: MuJoCo barista scene | Pre-event work (see commits 6d57696..14a91ab) | Wrist-camera visual servoing, liquid-level vision, ONNX liquid segmentation trained on NUS SoC Slurm. TODO: cite metrics from `configs/labpics_liquid_metrics.json` if wanted. |
 
 Unit tests: `.venv/bin/python -m pytest tests/real` runs with a fake arm and synthetic frames, with no hardware or
 network. 182 passed after the merge to main. The order-server test is excluded: it needs `aiohttp`, from a teammate's code.
+
+## Honest limitations
+
+- **Gemini coordinates are not accurate enough on their own here.** Gemini points at the right objects in about
+  3.7 s, but the pixel-to-robot mapping is 25-50 mm off without a fresh overview calibration. The overhead phone
+  moved during the day. The successful runs therefore used hand-taught poses (`motions/teach/teach1/poses.json`),
+  with small human-in-the-loop offsets (for example `--shift-right-mm`, `--pour-left-mm`) and a human confirming the
+  bag release. Every Gemini prediction is logged next to the pose that was actually used, in
+  `motions/gemini_log/`.
+- The pour is a gesture with an empty cup; no liquid was poured.
+- A13's final put-back step was rejected by IK. The arm stopped holding the cup about 1 mm above its spot and did
+  not release it.
 
 ## Lessons learned
 
@@ -208,7 +240,7 @@ network. 182 passed after the merge to main. The order-server test is excluded: 
 
 ## What's next
 
-- Finish and validate the pour flow live: pose tuning and the slip and motion gates.
+- Refresh the overview calibration automatically so that Gemini's points can replace taught poses (today they are 25-50 mm off).
 - "Make me a coffee": Gemini plans a task (a sequence of skills) from natural language and runs it through
   `run_task` / `RealArmSkills`.
 - Automatic overview calibration (`scripts/auto_calib.py`) so that a bumped phone recovers without a manual grid.
@@ -256,6 +288,11 @@ uv run -q --with livekit --with livekit-api --with opencv-python-headless --with
 .venv/bin/python scripts/grasp_bag.py --until lift
 .venv/bin/python scripts/grasp_bag.py --until all               # full autonomous run, Gemini drop target
 .venv/bin/python scripts/grasp_bag.py --until all --drop-xy 276,-22   # fallback: fixed drop XY
+
+# 4b. Final taught-pose flows (MOVE THE ARM): bag drop, then the LEFT 120 degree pour and put-back
+.venv/bin/python scripts/taught_bag.py --run B1
+.venv/bin/python scripts/taught_cup_to_plate.py --run A10 --grasp-pose cup_grasp_a10 --lift-test --pour-ccw 120 --pour-left-mm 10
+scripts/demo_full.sh B2 A12 [--dry-run]                         # chains both
 
 # 5. Declarative tasks (in progress). Live runs need the uv form (the .venv has no livekit).
 .venv/bin/python scripts/run_task.py cup_to_macbook --offline       # fake arm + synthetic overview

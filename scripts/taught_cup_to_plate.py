@@ -96,6 +96,7 @@ def move_joints(j, speed, tag=""):
         raise Abort(f"move-joints {tag} not completed: {d.get('error') or c}")
 
 
+FS, NS = 12, 8
 OPEN_GUARD = {"held": False, "xy": None, "zmax": None}   # user HARD RULE: once a cup is held, open ONLY at the put-back spot
 
 
@@ -141,8 +142,11 @@ def main():
     ap.add_argument("--pour-ccw", type=float, default=0.0,
                     help="pour at cup_on_plate instead of placing: rotate jaw yaw by this many deg (+ = CCW seen along the approach)")
     ap.add_argument("--pour-speed", type=float, default=12.0)
+    ap.add_argument("--fast", action="store_true", help="free-space moves 20 deg/s, near-object transit 15 (caps: 20 free / 15 near)")
+    ap.add_argument("--first-pause", type=float, default=3.0)
+    ap.add_argument("--grasp-pose", default="cup_grasp", help="pose name in poses.json (cup_grasp_a10 = A10 spot, no shift flags)")
     ap.add_argument("--pour-left-mm", type=float, default=0.0, help="shift the pour pose along the gripper's left")
-    ap.add_argument("--min-grip", type=float, default=0.03, help="weak-grip gate: opening after the close")
+    ap.add_argument("--min-grip", type=float, default=0.018, help="weak-grip gate: opening after the close")
     ap.add_argument("--pour-hold", type=float, default=2.0)
     ap.add_argument("--shift-right-mm", type=float, default=0.0)
     ap.add_argument("--deeper-mm", type=float, default=0.0)
@@ -161,8 +165,13 @@ def main():
     out = Path(f"/tmp/rua-agent/taught/{a.run}"); out.mkdir(parents=True, exist_ok=True)
     LOGF = open(out / "log.txt", "a")
     P = {p["pose"]: p for p in json.loads((ROOT / a.poses).read_text())["poses"]}
-    G, D = P["cup_grasp"], P["cup_on_plate"]
-    g, og, jg = G["tool"]["position_mm"], G["tool"]["orientation"], G["joints_deg"]
+    global FS, NS
+    FS, NS = (20, 15) if a.fast else (12, 8)    # hard caps: <=20 deg/s free space, <=15 near objects
+    if a.fast:
+        a.pour_speed = min(a.pour_speed, 15.0)
+    G, D = P[a.grasp_pose], P["cup_on_plate"]
+    g, og, jg = G["tool"].get("commanded_mm", G["tool"]["position_mm"]), G["tool"]["orientation"], G["joints_deg"]
+    log(f"grasp pose {a.grasp_pose}: target {g}")
     d, od = D["tool"]["position_mm"], D["tool"]["orientation"]
     if a.pour_left_mm:                         # gripper's LEFT at the pour pose = (-ay, ax) of its approach
         ax_, ay_ = od["approach"][0], od["approach"][1]; m_ = math.hypot(ax_, ay_)
@@ -211,8 +220,8 @@ def main():
             gripper(a.open)
             cur = pos()
             if math.dist(cur[:2], S[:2]) > 5.0:
-                move([cur[0], cur[1], max(cur[2], 150.0)], og, 12, "up")
-                move([S[0], S[1], 150.0], og, 12, "standoff_high")
+                move([cur[0], cur[1], max(cur[2], 150.0)], og, FS, "up")
+                move([S[0], S[1], 150.0], og, FS, "standoff_high")
             # converge the MEASURED z to the taught z at the standoff (finish with an upward move)
             zc = g[2]
             got = move([S[0], S[1], zc], og, 8, "standoff")
@@ -259,7 +268,8 @@ def main():
         log(f"CLOSE: kind {gc.get('kind')} opening {o1:.4f}")
         res["close_opening"] = o1
         if a.min_grip and (o1 < a.min_grip or gc.get("kind") != "stopped_short"):
-            # strict no-go: a fully closed jaw (kind 'reached', opening ~0.011) is an empty grasp (A9)
+            # no-go: empty close = 0.0114 'reached' (A9); good grips 0.0356/0.0363 (A10/A11), 0.0235 (A12, user-confirmed
+            # gripped) -> GRIPPED = stopped_short AND opening >= 0.018
             res["grasp_ok"] = False
             gripper(a.open)
             time.sleep(0.5)
@@ -299,7 +309,7 @@ def main():
             raise Abort("grip slipping after the lift: put back and released")
         # ---- raise
         zc = a.raise_z + 8.0
-        got = move([gx, gy, zc], og, 8, "raise")
+        got = move([gx, gy, zc], og, NS, "raise")
         for _ in range(3):
             if got[2] >= a.raise_z:
                 break
@@ -309,7 +319,7 @@ def main():
             raise Abort("cup lost while raising")
         # ---- carry
         sag = zc - got[2]
-        got = move([d[0], d[1], max(a.raise_z, d[2]) + sag], od, 10, "over")
+        got = move([d[0], d[1], max(a.raise_z, d[2]) + sag], od, FS, "over")
         o3 = opening(); log(f"over target: measured {got}, opening {o3:.4f}")
         if o3 < a.min_held_opening:
             raise Abort("cup lost during the carry")
@@ -319,7 +329,7 @@ def main():
             # (from behind the gripper); the wrist_roll joint increases with it. CCW tips the cup top to the
             # gripper's LEFT (+y when the approach is ~+x).
             zp = d[2] + sag
-            got = move([d[0], d[1], zp], od, 5, "pour pose")
+            got = move([d[0], d[1], zp], od, 10 if a.fast else 5, "pour pose")
             res["pour_tool_mm"] = got
             # drive the WRIST_ROLL joint directly (A8: yaw-driven pour looked < 90 deg to the user).
             # + = CCW seen along the approach from behind the gripper (same sense as +jaw yaw, checked A6).
@@ -341,8 +351,8 @@ def main():
                 log(f"  pour step {k + 1}: roll target {dk:+.1f}, MEASURED roll delta {jm[4] - J0[4]:+.1f} (roll {jm[4]:.1f}), opening {o:.4f}")
                 done = k + 1
                 if k == 0:
-                    log(f"PHASE: first pour step done ({dk:+.0f} deg roll); pausing 3 s")
-                    time.sleep(3.0)
+                    log(f"PHASE: first pour step done ({dk:+.0f} deg roll); pausing {a.first_pause:g} s")
+                    time.sleep(a.first_pause)
                 if o < a.min_held_opening or o_ref - o > a.max_open_drop:
                     log("  slip during the pour -> rotating back")
                     break
@@ -359,26 +369,40 @@ def main():
             if o < a.min_held_opening:
                 raise Abort("cup lost during the pour")
             # ---- carry back and put back at the grasp spot (stepped descent, release, back out)
-            got = move([d[0], d[1], max(a.raise_z, d[2]) + sag], od, 8, "up from pour")
-            got = move([gx, gy, a.raise_z + sag], og, 10, "back over grasp")
+            got = move([d[0], d[1], max(a.raise_z, d[2]) + sag], od, NS, "up from pour")
+            got = move([gx, gy, a.raise_z + sag], og, FS, "back over grasp")
             zt = zc_grasp
             zcur = a.raise_z + sag
             while zcur - 5.0 > zt + 15.0:
                 zcur -= 10.0
-                got = move([gx, gy, zcur], og, 6, "lower")
+                got = move([gx, gy, zcur], og, NS, "lower")
             for k in range(10):          # down to the MEASURED grasp height (+1), floor 10 mm below the grasp cmd
                 prev = got
                 if got[2] <= z_grasp_meas + 1.0:
                     break
                 zcur = max(zt - 10.0, zcur - min(5.0, got[2] - z_grasp_meas))
-                got = move([gx, gy, zcur], og, 4, f"putback{k}")
+                try:
+                    got = move([gx, gy, zcur], og, 4, f"putback{k}")
+                except Abort as e:       # A13: IK stall ~1 mm above the grasp z -> treat as placed (still at the spot)
+                    log(f"  put-back step {k} unreachable ({str(e)[:80]}); releasing at measured {pos()}")
+                    zcur = zcur + 5.0
+                    break
                 log(f"  put-back step {k}: cmd {zcur:.1f} measured {got[2]:.1f} (grasp measured {z_grasp_meas:.1f})")
                 if prev[2] - got[2] < 0.8 or zcur <= zt - 10.0:
                     break
             gripper(a.open)
             time.sleep(0.5)
-            move([S[0], S[1], zcur], og, 6, "back out")
-            move([S[0], S[1], 150.0], og, 10, "retreat up")
+            # user: open -> ~5 mm down slowly (stop on contact) -> straight back 40 mm along the approach -> then up
+            zd = zcur - 5.0
+            try:
+                got = move([gx, gy, zd], og, 3, "release dip 5")
+            except Abort as e:
+                log(f"  release dip stopped ({e}); continuing")
+                zd = pos()[2] + (zcur - got[2])
+            hz = math.hypot(og["approach"][0], og["approach"][1])
+            bx, by = gx - 40.0 * og["approach"][0] / hz, gy - 40.0 * og["approach"][1] / hz
+            move([bx, by, zd], og, 5, "withdraw 40 along approach")
+            move([bx, by, 150.0], og, FS, "retreat up")
             res["result"] = "POURED_AND_RETURNED" if done == len(targets) else "POUR_INCOMPLETE_RETURNED"
             return
         # ---- stepped descent from the taught height

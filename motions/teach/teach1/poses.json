@@ -451,6 +451,100 @@
     "wrist": "/tmp/rua-agent/taught/B1/wrist_predrop.jpg",
     "overview": "/tmp/rua-agent/taught/B1/ov_predrop.jpg"
    }
+  },
+  {
+   "pose": "cup_grasp_a10",
+   "set": "teach1",
+   "time": "2026-11-29 16:13:54",
+   "note": "A10 successful grasp (user: cup now sits exactly at the A10 put-back spot; reuse this). position_mm = MEASURED at the grasp; commanded_mm = the A10 commanded target (cup_grasp shifted right 25 / deeper 15) that produced it; the script commands commanded_mm. joints_deg from preview of commanded_mm. Put-back measured (315.6, -132.6, 110.7).",
+   "derived_from": "cup_grasp + --shift-right-mm 25 --deeper-mm 15 (run A10, POURED_AND_RETURNED)",
+   "joint_names": [
+    "shoulder_pan",
+    "shoulder_lift",
+    "elbow_flex",
+    "wrist_flex",
+    "wrist_roll"
+   ],
+   "joints_deg": [
+    26.3,
+    -8.3,
+    51.5,
+    -31.9,
+    3.0
+   ],
+   "gripper_opening": 0.0356,
+   "tool": {
+    "position_mm": [
+     313.9,
+     -131.2,
+     110.2
+    ],
+    "commanded_mm": [
+     315.1,
+     -136.4,
+     109.8
+    ],
+    "orientation": {
+     "approach": [
+      0.8793,
+      -0.4339,
+      -0.1961
+     ],
+     "jaw_yaw_degrees": 111.90427495427751,
+     "jaw_yaw_reference": "world_x"
+    }
+   }
+  },
+  {
+   "set": "teach1",
+   "pose": "bag_grasp2",
+   "time": "2026-11-29 16:31:08",
+   "note": "",
+   "joint_names": [
+    "shoulder_pan",
+    "shoulder_lift",
+    "elbow_flex",
+    "wrist_flex",
+    "wrist_roll"
+   ],
+   "joints_deg": [
+    -24.8,
+    47.2,
+    -57.0,
+    74.1,
+    -74.9
+   ],
+   "tool": {
+    "position_mm": [
+     344.8,
+     142.3,
+     49.6
+    ],
+    "orientation": {
+     "approach": [
+      0.3935,
+      0.182,
+      -0.9012
+     ],
+     "degrees_from_down": 25.7,
+     "jaw_yaw_degrees": 129.51619055513396,
+     "jaw_yaw_reference": "world_x"
+    },
+    "quaternion": [
+     0.4337,
+     0.8732,
+     0.1734,
+     0.1392
+    ]
+   },
+   "gripper_opening": 0.0798,
+   "mode": "disabled",
+   "overview_px": {},
+   "gemini": null,
+   "files": {
+    "state": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/bag_grasp2/state.json",
+    "wrist": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/bag_grasp2/wrist.jpg"
+   }
   }
  ]
 }
