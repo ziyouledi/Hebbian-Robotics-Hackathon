@@ -57,6 +57,81 @@ CUP_RADIUS_BOT = 0.0250
 CUP_RADIUS = 0.0310
 
 
+def _add_showcase_environment(spec: mujoco.MjSpec) -> None:
+    """Skybox, studio floor, table material and render quality (visual only, no physics contacts).
+
+    Colours are kept away from the neon-green / magenta sticker hues and the royal-blue backdrop
+    so wrist-camera sticker detection and the side-camera liquid analyzer are unaffected.
+    """
+    # URDF import defaults to discardvisual=True, which silently drops contype=0 decor geoms and
+    # their materials/textures. All arm meshes already use contype=4, so this only keeps the decor.
+    spec.compiler.discardvisual = False
+    spec.visual.quality.shadowsize = 8192
+    spec.visual.quality.offsamples = 8
+    spec.visual.headlight.ambient = [0.28, 0.28, 0.28]
+    spec.visual.headlight.diffuse = [0.35, 0.35, 0.35]
+    spec.visual.headlight.specular = [0.05, 0.05, 0.05]
+    spec.visual.rgba.haze = [0.62, 0.66, 0.72, 1.0]
+    spec.visual.map.haze = 0.4
+    spec.stat.extent = 1.0
+
+    spec.add_texture(
+        name="studio_sky",
+        type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
+        builtin=mujoco.mjtBuiltin.mjBUILTIN_GRADIENT,
+        rgb1=[0.70, 0.74, 0.80],
+        rgb2=[0.10, 0.11, 0.14],
+        width=512,
+        height=3072,
+    )
+    spec.add_texture(
+        name="studio_floor_tex",
+        type=mujoco.mjtTexture.mjTEXTURE_2D,
+        builtin=mujoco.mjtBuiltin.mjBUILTIN_CHECKER,
+        rgb1=[0.30, 0.31, 0.33],
+        rgb2=[0.25, 0.26, 0.28],
+        width=512,
+        height=512,
+    )
+    spec.add_texture(
+        name="table_tex",
+        type=mujoco.mjtTexture.mjTEXTURE_2D,
+        builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT,
+        mark=mujoco.mjtMark.mjMARK_RANDOM,
+        random=0.02,
+        rgb1=[0.86, 0.84, 0.80],
+        rgb2=[0.80, 0.78, 0.74],
+        markrgb=[0.78, 0.76, 0.72],
+        width=512,
+        height=512,
+    )
+    floor_mat = spec.add_material(name="studio_floor_mat", texrepeat=[6.0, 6.0], reflectance=0.15)
+    floor_mat.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = "studio_floor_tex"
+    table_mat = spec.add_material(name="table_mat", texrepeat=[3.0, 3.0], specular=0.25, shininess=0.3)
+    table_mat.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = "table_tex"
+
+    floor = spec.worldbody.add_geom(
+        name="studio_floor",
+        type=mujoco.mjtGeom.mjGEOM_PLANE,
+        size=[3.0, 3.0, 0.05],
+        pos=[0.25, 0.0, -0.75],
+        material="studio_floor_mat",
+    )
+    floor.contype = 0
+    floor.conaffinity = 0
+    # Table legs so the tabletop doesn't float above the studio floor.
+    for i, (lx, ly) in enumerate([(-0.17, -0.42), (-0.17, 0.42), (0.67, -0.42), (0.67, 0.42)]):
+        leg = spec.worldbody.add_geom(
+            name=f"table_leg_{i}",
+            type=mujoco.mjtGeom.mjGEOM_BOX,
+            size=[0.02, 0.02, 0.355],
+            pos=[lx, ly, -0.395],
+            rgba=[0.20, 0.20, 0.22, 1.0],
+        )
+        leg.contype = 0
+        leg.conaffinity = 0
+
+
 def build_barista_mjspec() -> mujoco.MjSpec:
     """Compose SO-101 soft-gripper URDF + tray, riser, 70ml grey scoop, tea/coffee bags, clear cup & cameras."""
     spec = mujoco.MjSpec.from_file(str(URDF_PATH))
@@ -128,8 +203,11 @@ def build_barista_mjspec() -> mujoco.MjSpec:
         act.biasprm[2] = -kv
 
     wb = spec.worldbody
-    wb.add_light(pos=[0.35, 0.0, 0.85], dir=[0.0, 0.0, -1.0], diffuse=[0.80, 0.80, 0.80])
-    wb.add_light(pos=[0.70, 0.065, 0.25], dir=[-1.0, 0.0, -0.2], diffuse=[0.85, 0.85, 0.85])
+    _add_showcase_environment(spec)
+    key = wb.add_light(pos=[0.35, 0.0, 0.85], dir=[0.0, 0.0, -1.0], diffuse=[0.80, 0.80, 0.80])
+    key.castshadow = True
+    fill = wb.add_light(pos=[0.70, 0.065, 0.25], dir=[-1.0, 0.0, -0.2], diffuse=[0.85, 0.85, 0.85])
+    fill.castshadow = False  # low grazing light: its long hard shadows dominated the whole table
 
     # Tabletop (Z = 0)
     table = wb.add_geom(
@@ -138,6 +216,7 @@ def build_barista_mjspec() -> mujoco.MjSpec:
         size=[0.45, 0.45, 0.02],
         pos=[0.25, 0.0, -0.02],
         rgba=[0.86, 0.84, 0.80, 1.0],
+        material="table_mat",
     )
     table.contype = 1
     table.conaffinity = 1
@@ -473,11 +552,12 @@ def build_barista_mjspec() -> mujoco.MjSpec:
     stream.contype = 4
     stream.conaffinity = 0
 
-    wb.add_light(
+    cup_light = wb.add_light(
         pos=[cx + 0.25 * math.cos(ray_angle), cy - 0.25 * math.sin(ray_angle), 0.22],
         dir=[-math.cos(ray_angle), math.sin(ray_angle), -0.25],
         diffuse=[0.75, 0.75, 0.75],
     )
+    cup_light.castshadow = False  # its long shadow of the blue card streaked across the table
 
     # 5. `side_level_cam` at 21.5cm along +30° front-right ray looking straight through cup to blue card!
     c30, s30 = math.cos(ray_angle), math.sin(ray_angle)

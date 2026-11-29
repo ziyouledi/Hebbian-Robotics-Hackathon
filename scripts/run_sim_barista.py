@@ -131,6 +131,11 @@ async def run_self_test(
             jpg1 = adapter.latest_annotated_jpeg()
             if jpg1:
                 (out_dir / "1_after_coffee_steep.jpg").write_bytes(jpg1)
+            # The skill can report 'completed' even if the bag was never grasped; check the physics.
+            assert sim.coffee_brew_strength >= 0.5, (
+                f"Coffee bag was not steeped (strength={sim.coffee_brew_strength:.2f}); "
+                "the gripper likely missed the bag."
+            )
 
             print(
                 f"\n[Step 2/2] Physically picking 70ml grey flat-handle scoop (currently at {sim.data.xpos[sim.scoop_body_id].round(3)}) & closed-loop pouring to 70%..."
@@ -159,6 +164,10 @@ async def run_self_test(
                 f"(min clearance {sim.min_scoop_approach_clearance_mm:+.2f} mm)!"
             )
             assert sim.cup_wall_hit_count == 0, "Hit cup wall!"
+            assert 0.60 <= sim.true_fill_ratio <= 0.80, (
+                f"True cup fill {sim.true_fill_ratio*100:.1f}% is outside 60-80% for a 70% target"
+            )
+            print("SELF-TEST PASSED: coffee steeped, pour within 60-80%, zero collisions.")
             jpg2 = adapter.latest_annotated_jpeg()
             if jpg2:
                 (out_dir / "2_after_milk_pour.jpg").write_bytes(jpg2)
