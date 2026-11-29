@@ -66,5 +66,8 @@
     "start_above_mm": 15.0,
     "lower_speed": 4
   },
-  "_press_down_note": "no z-decreasing command near the handle; z settled at the standoff only"
+  "_press_down_note": "no z-decreasing command near the handle; z settled at the standoff only",
+  "dimensions_mm": {
+    "note": "black mug; dims not given"
+  }
 }

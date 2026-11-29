@@ -1,0 +1,166 @@
+{
+  "_doc": "Coffee drip bag standing upright in the slotted rack box; pinch the top edge, drop into the cup. Phase-1 perception only (NOT executed).",
+  "rack_top_z_mm": 70.0,
+  "bag_top_z_mm_estimate": [
+    60.0,
+    70.0
+  ],
+  "bag_top_xy_mm_estimate": [
+    360.0,
+    122.0
+  ],
+  "bag_plane_axis_deg_world": 70.3,
+  "bag_normal_deg_world": -19.7,
+  "approach": {
+    "down_reachable": false,
+    "reason": "preview-pose: wrist_flex at its 100 deg limit; closest pose 144 mm away at (375,115,160); 'down' only reachable at z<~85, r 230-290",
+    "best_reachable": "pitch 45-50 deg below horizontal along the radial (yaw 92) at z<=140; pitch 35 deg up to z 170"
+  },
+  "gripper_open": 0.6,
+  "hover_above_mm": 40.0,
+  "pinch_depth_mm": 12.0,
+  "lift_mm": 30.0,
+  "bag_hang_mm": 100.0,
+  "drop_above_rim_mm": 15.0,
+  "cup_rim_xy_mm": [
+    347.5,
+    -102.9
+  ],
+  "cup_rim_z_mm_estimate": 147.0,
+  "truth": "motions/truth/bag_grasp_v2/truth.json",
+  "grasp_pose": {
+    "tool_mm": [
+      290.6,
+      114.4,
+      43.8
+    ],
+    "approach": [
+      0.196,
+      0.0885,
+      -0.9766
+    ],
+    "jaw_yaw_deg": 202.8,
+    "joints_deg": [
+      -24.3,
+      26.8,
+      -26.0,
+      76.8,
+      0.8
+    ]
+  },
+  "hover_pose": {
+    "tool_mm": [
+      294.6,
+      115.7,
+      90.0
+    ],
+    "joints_deg_preview": [
+      -24.2,
+      27.9,
+      -46.6,
+      92.3,
+      0.8
+    ],
+    "note": "+40 hits wrist_flex limit (100); +30 is the max clean hover at 16 deg tilt"
+  },
+  "lift_poses": [
+    {
+      "tool_mm": [
+        290.6,
+        114.4,
+        64.0
+      ],
+      "tilt_deg": 12.4
+    },
+    {
+      "tool_mm": [
+        290.6,
+        114.4,
+        80.0
+      ],
+      "tilt_deg": 12.4
+    },
+    {
+      "tool_mm": [
+        290.6,
+        114.4,
+        100.0
+      ],
+      "tilt_deg": 20
+    },
+    {
+      "tool_mm": [
+        290.6,
+        114.4,
+        140.0
+      ],
+      "tilt_deg": 30
+    }
+  ],
+  "drop_reach": {
+    "cup_on_macbook_z200": "unreachable (17.8 mm short at tilt 45)",
+    "table_z200_tilt45": "reachable at (330,20) and (300,-40)"
+  },
+  "dimensions_mm": {
+    "coffee_bag": [
+      35,
+      75,
+      18
+    ],
+    "black_tea_bag": [
+      40,
+      60,
+      8
+    ],
+    "measuring_cup": {
+      "top_d": 56,
+      "bottom_d": 40,
+      "h": 44,
+      "handle": [
+        18,
+        48,
+        4
+      ]
+    },
+    "clear_cup": {
+      "top_d": 69,
+      "bottom_d": 50,
+      "h": 75
+    },
+    "pink_plate_thickness": [
+      10,
+      15
+    ]
+  },
+  "hover_dz_mm": 30.0,
+  "sag_ff_mm": 8.0,
+  "descend": {
+    "step_mm": 5.0,
+    "never_below_target_mm": 12.0,
+    "speed": 4
+  },
+  "wrist_jaw_roi": [
+    470,
+    360,
+    710,
+    500
+  ],
+  "wrist_bag_px_min": 0,
+  "wrist_gate": false,
+  "wrist_ref_image": "motions/truth/bag_grasp_v2/wrist.jpg",
+  "min_opening_held": 0.01,
+  "lift_speed": 5,
+  "drop": {
+    "cup_rim_xy_mm": [
+      274.0,
+      -21.0
+    ],
+    "cup_rim_z_mm": 87.0,
+    "bag_hang_mm": 63.0,
+    "above_rim_mm": 15.0,
+    "carry_z_mm": 170.0,
+    "tilt_deg": 30,
+    "carry_speed": 8,
+    "bag_offset_mm": 20.0
+  }
+}

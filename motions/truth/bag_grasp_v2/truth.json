@@ -1,0 +1,74 @@
+{
+ "name": "bag_grasp_v2",
+ "time": "14:55:12",
+ "tool_mm": [
+  290.6,
+  114.4,
+  43.8
+ ],
+ "joints_deg": [
+  -24.3,
+  26.8,
+  -26.0,
+  76.8,
+  0.8
+ ],
+ "orientation": {
+  "approach": [
+   0.196,
+   0.0885,
+   -0.9766
+  ],
+  "degrees_from_down": 12.4,
+  "jaw_yaw_degrees": 202.8274638234565,
+  "jaw_yaw_reference": "world_x"
+ },
+ "gripper_opening": 0.0207,
+ "homography": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/ovcal/homography_z105_yaw92_orange.json",
+ "tool_px_pred": [
+  605.4097900390625,
+  660.4273071289062
+ ],
+ "orange": {
+  "u": 351.93867457962415,
+  "v": 339.28964721397955,
+  "area": 6066,
+  "bbox": [
+   276,
+   296,
+   148,
+   82
+  ],
+  "xy": [
+   483.0521545410156,
+   17.344175338745117
+  ],
+  "err_vs_encoder_mm": [
+   192.4521545410156,
+   -97.05582466125489
+  ]
+ },
+ "green": {
+  "u": 746.0310559006211,
+  "v": 314.9927536231884,
+  "area": 1932,
+  "bbox": [
+   712,
+   284,
+   68,
+   62
+  ],
+  "xy": [
+   318.1769714355469,
+   -103.05614471435547
+  ],
+  "ideal_minus_strip_mm": [
+   -27.576971435546852,
+   217.45614471435547
+  ],
+  "ideal_minus_strip_radial_mm": {
+   "fwd": 64.84124931452335,
+   "left": 209.38786167044043
+  }
+ }
+}
