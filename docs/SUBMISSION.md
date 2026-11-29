@@ -30,6 +30,22 @@ corrections (see "Honest limitations").
 
 ## Demo video
 
+**Final video: `~/data/hebbian-demo/submission_final.mp4`** (local file, kept out of Git; 1:58, 1920x1080). Title card
+"Barista-101: Gemini-planned coffee on a real SO-101", then "1) Coffee bag → cup" (run B5, 16:32:20-16:34:10, from the
+`FULLDEMO` recording) and "2) Pour 120° & return" (run A10, 16:13:24-16:15:22, from `taskA9_pour`; the A16 recording
+`FULLDEMO2` was still being written at the deadline). Overview camera left, wrist camera right, 2x speed. Cut by
+`/tmp/demo_final/seg.sh` + `mk.py` (PIL title/caption PNGs, ffmpeg hstack/vstack, no drawtext).
+
+### Full flow result (real SO-101, 16:32-16:41)
+
+- **B5** (`scripts/taught_bag.py`): the coffee bag was grasped from the rack from the hand-taught pose `bag_grasp2`
+  (`motions/teach/teach1/bag_grasp2/`), carried, and dropped into the clear cup: `BAG_DROPPED`, 16:32:20-16:34:07.
+- **A16** (`scripts/taught_cup_to_plate.py`): black cup gripped (close `stopped_short`, opening 0.0249), carried,
+  poured with a LEFT wrist_roll of 120° (measured deltas 29.7 / 59.7 / 89.5 / **+119.6°**), and returned:
+  `POURED_AND_RETURNED`, 16:39:49-16:41:21. No handle slip after the fix: slow carry speeds, a 5 mm deeper grasp,
+  and an absolute slip rule (instead of a relative one).
+
+Earlier cut: `~/data/hebbian-demo/submission_demo.mp4`
 `~/data/hebbian-demo/submission_demo.mp4` (local file, kept out of Git; 2:57, 1920x1080). It is cut from the
 recordings in `~/data/hebbian-demo/`: a title card, then run B1 (coffee bag into the clear cup, 15:57:48-16:01:36),
 then run A10 (black cup grasp, carry, LEFT 120 degree pour, return, 16:13:24-16:15:22). Each segment shows the
@@ -200,6 +216,11 @@ network. 182 passed after the merge to main. The order-server test is excluded: 
 
 ## Lessons learned
 
+- **Fast carry speeds make the handle slip.** Before A16 the cup slipped in the jaw during fast carries. Slowing
+  the carry, grasping 5 mm deeper, and using an absolute slip threshold fixed it (A16: no slip, +119.6° pour).
+- **Gemini's handle estimate is biased.** Compared with the hand-taught grasp, Gemini's handle point is about 15 mm
+  too close to the base and 20-30 mm too far left (see `motions/gemini_log/scene_viz_164043_topdown.png`). A
+  per-scene bias correction or a fresh overview calibration is needed before using it without taught poses.
 - **Sag: trust the encoder, not the command.** The commanded z sags 4-10 mm, depending on pose and direction (about
   4-5 mm upright, 7-10 mm when extended and rolled). All three early handle attempts missed. In run 3, the jaws swept in
   about 10 mm low. Earlier, run 1 put the jaws 13 mm low from demo joint deltas, and run 2

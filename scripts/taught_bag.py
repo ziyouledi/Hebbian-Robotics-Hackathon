@@ -56,6 +56,7 @@ def main():
     ap.add_argument("--from-hold", action="store_true", help="bag already held: carry to --drop-pose and release")
     ap.add_argument("--top-z", type=float, default=110.0, help="highest z of the taught grasp orientation (reach limit)")
     ap.add_argument("--grasp-pose", default="bag_grasp", help="pose name in poses.json (bag_grasp2 = hand-corrected)")
+    ap.add_argument("--axis", type=float, default=0.0, help="enter/exit along the grasp approach axis this far (mm), e.g. 75")
     ap.add_argument("--retract-mm", type=float, default=0.0, help="after the lift, retract this far back along the approach before rising")
     ap.add_argument("--shift-xy", default="", help="shift the taught bag grasp by dx,dy mm")
     ap.add_argument("--drop-above", type=float, default=20.0)
@@ -91,12 +92,24 @@ def main():
             pre_out = [([rb[0], rb[1], lifts[-1]], ob_r)]
         tout = pre_out + [([rb[0], rb[1], 120.0], tilt_o(rb[0], rb[1], 40, yaw)), ([rb[0], rb[1], 140.0], tilt_o(rb[0], rb[1], 50, yaw)),
                 ([285.0, 110.0, 160.0], tilt_o(285.0, 110.0, 60, yaw)), (hold[:3], tilt_o(hold[0], hold[1], hold[3], yaw))]
+        AX = ob["approach"]
+        L = lambda t: [b[0] - t * AX[0], b[1] - t * AX[1], b[2] - t * AX[2]]   # back along the approach axis
+        ax_steps = [a.axis * k / 5 for k in range(5, 0, -1)] if a.axis else []   # e.g. 75,60,45,30,15
+        if a.axis:   # bag_grasp2: the taught orientation is reachable only along its own approach line near the rack
+            E = L(a.axis)
+            tin = [([E[0], E[1], 150.0], tilt_o(E[0], E[1], 60, yaw)), ([E[0], E[1], 135.0], tilt_o(E[0], E[1], 40, yaw))]
+            tout = [([E[0], E[1], 135.0], tilt_o(E[0], E[1], 40, yaw)), ([E[0], E[1], 150.0], tilt_o(E[0], E[1], 50, yaw)),
+                    ([285.0, 110.0, 160.0], tilt_o(285.0, 110.0, 60, yaw)), (hold[:3], tilt_o(hold[0], hold[1], hold[3], yaw))]
         for k, (p_, o_) in enumerate(tin):
             T.preview(p_, o_, f"in{k}")
-        T.preview([b[0], b[1], b[2] + a.hover_dz], ob, "hover")
-        T.preview(b, ob, "grasp")
-        for z in lifts:
-            T.preview([b[0], b[1], z], ob, f"lift{z:.0f}")
+        if a.axis:
+            for t in ax_steps + [0.0]:
+                T.preview(L(t), ob, f"axis{t:.0f}")
+        else:
+            T.preview([b[0], b[1], b[2] + a.hover_dz], ob, "hover")
+            T.preview(b, ob, "grasp")
+            for z in lifts:
+                T.preview([b[0], b[1], z], ob, f"lift{z:.0f}")
         for k, (p_, o_) in enumerate(tout):
             T.preview(p_, o_, f"out{k}")
         if a.drop_pose:
@@ -124,8 +137,14 @@ def main():
         T.gripper(a.open)
         for k, (p_, o_) in enumerate(tin):
             T.move(p_, o_, 12 if k == 0 else 8, f"in{k}")
-        got = T.move([b[0], b[1], b[2] + a.hover_dz + a.sag_ff], ob, 10, "hover")
-        zc = b[2] + a.hover_dz + a.sag_ff
+        if a.axis:
+            for t in ax_steps:
+                p_ = L(t)
+                got = T.move([p_[0], p_[1], p_[2] + a.sag_ff], ob, 10 if t == ax_steps[0] else 5, f"axis in {t:.0f}")
+            zc = L(ax_steps[-1])[2] + a.sag_ff
+        else:
+            got = T.move([b[0], b[1], b[2] + a.hover_dz + a.sag_ff], ob, 10, "hover")
+            zc = b[2] + a.hover_dz + a.sag_ff
         zfloor = b[2] - 12.0
         for k in range(20):
             if got[2] <= b[2] + 1.0:
@@ -146,11 +165,17 @@ def main():
         T.H("camera", "snapshot", "--out", str(out / "wrist_closed.jpg"), "wrist")
         if g.get("kind") != "stopped_short" or o1 < 0.01:
             T.gripper(a.open)
-            T.move([b[0], b[1], zc + a.hover_dz], ob, 6, "retreat up")
+            if a.axis:
+                for t in ax_steps[::-1]:
+                    p_ = L(t); T.move([p_[0], p_[1], p_[2] + (zc - got[2])], ob, 6, f"axis out {t:.0f}")
+            else:
+                T.move([b[0], b[1], zc + a.hover_dz], ob, 6, "retreat up")
             raise Abort(f"close empty (kind {g.get('kind')}, opening {o1:.4f}); opened and raised")
         sag = zc - got[2]
-        for z in lifts:
-            got = T.move([b[0], b[1], z + sag], ob, 5, f"lift{z:.0f}")
+        lift_pts = [L(t) for t in ax_steps[::-1]] if a.axis else [[b[0], b[1], z] for z in lifts]
+        for p_ in lift_pts:
+            z = p_[2]
+            got = T.move([p_[0], p_[1], z + sag], ob, 5, f"lift{z:.0f}")
             o = T.opening()
             log(f"  lift z {z}: measured {got[2]:.1f} opening {o:.4f}")
             if o < 0.01:

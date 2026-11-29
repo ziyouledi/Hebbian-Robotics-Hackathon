@@ -1,0 +1,51 @@
+{
+ "set": "teach1",
+ "pose": "bag_grasp2",
+ "time": "2026-11-29 16:31:08",
+ "note": "",
+ "joint_names": [
+  "shoulder_pan",
+  "shoulder_lift",
+  "elbow_flex",
+  "wrist_flex",
+  "wrist_roll"
+ ],
+ "joints_deg": [
+  -24.8,
+  47.2,
+  -57.0,
+  74.1,
+  -74.9
+ ],
+ "tool": {
+  "position_mm": [
+   344.8,
+   142.3,
+   49.6
+  ],
+  "orientation": {
+   "approach": [
+    0.3935,
+    0.182,
+    -0.9012
+   ],
+   "degrees_from_down": 25.7,
+   "jaw_yaw_degrees": 129.51619055513396,
+   "jaw_yaw_reference": "world_x"
+  },
+  "quaternion": [
+   0.4337,
+   0.8732,
+   0.1734,
+   0.1392
+  ]
+ },
+ "gripper_opening": 0.0798,
+ "mode": "disabled",
+ "overview_px": {},
+ "gemini": null,
+ "files": {
+  "state": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/bag_grasp2/state.json",
+  "wrist": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/bag_grasp2/wrist.jpg"
+ }
+}

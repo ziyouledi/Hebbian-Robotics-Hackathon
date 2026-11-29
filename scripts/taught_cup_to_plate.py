@@ -144,6 +144,9 @@ def main():
     ap.add_argument("--pour-speed", type=float, default=12.0)
     ap.add_argument("--fast", action="store_true", help="free-space moves 20 deg/s, near-object transit 15 (caps: 20 free / 15 near)")
     ap.add_argument("--first-pause", type=float, default=3.0)
+    ap.add_argument("--pour-min-open", type=float, default=0.018, help="pour slip: abort below this opening")
+    ap.add_argument("--pour-max-drop", type=float, default=0.012, help="pour slip: abort if the opening drops more than this")
+    ap.add_argument("--dip-mm", type=float, default=5.0, help="after the release, dip this far before withdrawing (0 = none)")
     ap.add_argument("--grasp-pose", default="cup_grasp", help="pose name in poses.json (cup_grasp_a10 = A10 spot, no shift flags)")
     ap.add_argument("--pour-left-mm", type=float, default=0.0, help="shift the pour pose along the gripper's left")
     ap.add_argument("--min-grip", type=float, default=0.018, help="weak-grip gate: opening after the close")
@@ -353,7 +356,7 @@ def main():
                 if k == 0:
                     log(f"PHASE: first pour step done ({dk:+.0f} deg roll); pausing {a.first_pause:g} s")
                     time.sleep(a.first_pause)
-                if o < a.min_held_opening or o_ref - o > a.max_open_drop:
+                if o < a.pour_min_open or o_ref - o > a.pour_max_drop:   # absolute rule (A15: 0.0292 was still firm)
                     log("  slip during the pour -> rotating back")
                     break
                 k += 1
@@ -393,9 +396,10 @@ def main():
             gripper(a.open)
             time.sleep(0.5)
             # user: open -> ~5 mm down slowly (stop on contact) -> straight back 40 mm along the approach -> then up
-            zd = zcur - 5.0
+            zd = zcur - a.dip_mm
             try:
-                got = move([gx, gy, zd], og, 3, "release dip 5")
+                if a.dip_mm > 0:
+                    got = move([gx, gy, zd], og, 3, f"release dip {a.dip_mm:g}")
             except Abort as e:
                 log(f"  release dip stopped ({e}); continuing")
                 zd = pos()[2] + (zcur - got[2])

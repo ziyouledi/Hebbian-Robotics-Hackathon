@@ -545,6 +545,49 @@
     "state": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/bag_grasp2/state.json",
     "wrist": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/bag_grasp2/wrist.jpg"
    }
+  },
+  {
+   "pose": "cup_grasp_a16",
+   "set": "teach1",
+   "time": "2026-11-29 16:39",
+   "note": "User: 'always move to this position' - handle placed in the open jaws by hand at this pose. position_mm = MEASURED; commanded_mm = target the script commands (= cup_grasp_a10 + deeper 5); reached with cmd z 120.6 (sag feed-forward ~10.8).",
+   "joint_names": [
+    "shoulder_pan",
+    "shoulder_lift",
+    "elbow_flex",
+    "wrist_flex",
+    "wrist_roll"
+   ],
+   "joints_deg": [
+    25.6,
+    -9.7,
+    48.8,
+    -25.2,
+    2.7
+   ],
+   "gripper_opening": 0.4964,
+   "tool": {
+    "position_mm": [
+     318.2,
+     -133.3,
+     110.0
+    ],
+    "commanded_mm": [
+     319.6,
+     -138.6,
+     109.8
+    ],
+    "commanded_z_with_ff": 120.6,
+    "orientation": {
+     "approach": [
+      0.8793,
+      -0.4341,
+      -0.1961
+     ],
+     "jaw_yaw_degrees": 111.90427495427751,
+     "jaw_yaw_reference": "world_x"
+    }
+   }
   }
  ]
 }
