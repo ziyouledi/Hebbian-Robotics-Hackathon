@@ -23,7 +23,9 @@ from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
+import re
 import statistics
+import subprocess
 import threading
 import time
 from typing import Literal
@@ -327,6 +329,24 @@ class LiquidAnalyzer:
             & (v >= self.blue_min_value)
         )
 
+    def _bottom_up_meniscus(self, liquid_row_mask: np.ndarray) -> int | None:
+        """Top row of the liquid run touching the ROI bottom; gaps up to ~2% of cup height
+        (bubbles, glints) are bridged. Returns None when the bottom rows hold no liquid."""
+        n = int(liquid_row_mask.shape[0])
+        if n == 0:
+            return None
+        max_gap = max(2, int(round(n * 0.02)))
+        top: int | None = None
+        gap = 0
+        for y in range(n - 1, -1, -1):
+            if liquid_row_mask[y]:
+                top, gap = y, 0
+            else:
+                gap += 1
+                if gap > max_gap:
+                    break
+        return top
+
     def _height_to_volume_ratio(self, height_ratio: float) -> float:
         clamped = float(min(1.0, max(0.0, height_ratio)))
         if not self.volume_lut or len(self.volume_lut) < 2:
@@ -399,17 +419,12 @@ class LiquidAnalyzer:
             changed_fraction = np.mean(dist >= self.lab_diff_threshold, axis=1)
             liquid_row_mask = changed_fraction >= self.row_fraction_threshold
 
-        # Scan top-down: require 2 consecutive rows above threshold to reject 1px specular glints
+        # Scan bottom-up: the meniscus is the top of the liquid run connected to the cup bottom.
+        # A top-down "first liquid row" scan latches onto anything above the surface (the falling
+        # stream, the spout entering the ROI, droplets on the wall) and reads near 100% mid-pour;
+        # on the 11-28 hand-pour video it overshot by 27-56% in blue_bg mode.
         full_h_px = roi.height_px
-        scan_h = strip_bgr.shape[0]
-        meniscus_rel_row: int | None = None
-        if scan_h >= 3:
-            sustained = liquid_row_mask[:-1] & liquid_row_mask[1:]
-            hits = np.flatnonzero(sustained)
-            if hits.size > 0:
-                meniscus_rel_row = int(hits[0])
-        elif np.any(liquid_row_mask):
-            meniscus_rel_row = int(np.flatnonzero(liquid_row_mask)[0])
+        meniscus_rel_row = self._bottom_up_meniscus(liquid_row_mask)
 
         if meniscus_rel_row is None:
             raw_height_ratio = self.initial_baseline_ratio
@@ -504,6 +519,32 @@ class LiquidAnalyzer:
         return vis
 
 
+def resolve_camera_source(source: int | str) -> int | str:
+    """Accept an OpenCV index, a video path, or a macOS camera name (e.g. "Cici's iPhone Camera").
+
+    OpenCV indices on macOS shift whenever a camera is plugged/unplugged (11-28: unplugging the
+    DJI moved the iPhone from 2 to 1), so a hard-coded index can silently read the wrong camera.
+    Names are resolved through `ffmpeg -f avfoundation -list_devices true`.
+    """
+    if isinstance(source, int):
+        return source
+    if source.isdigit():
+        return int(source)
+    if Path(source).exists():
+        return source
+    out = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""],
+        capture_output=True,
+        text=True,
+    ).stderr
+    video_section = out.split("audio devices")[0]
+    devices = [(int(m.group(1)), m.group(2).strip()) for m in re.finditer(r"\[(\d+)\] (.+)", video_section)]
+    for idx, name in devices:
+        if name == source:
+            return idx
+    raise RuntimeError(f"Camera {source!r} not found; available: {[n for _, n in devices]}")
+
+
 class LiquidLevelMonitor:
     """Background daemon thread continuously reading OpenCV VideoCapture at ~30 FPS."""
 
@@ -585,7 +626,7 @@ class LiquidLevelMonitor:
         return bytes(buf) if ok else None
 
     def _loop(self) -> None:
-        cap = cv2.VideoCapture(self.source)
+        cap = cv2.VideoCapture(resolve_camera_source(self.source))
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
         cap.set(cv2.CAP_PROP_FPS, self.target_fps)

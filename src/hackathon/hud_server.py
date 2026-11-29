@@ -389,7 +389,11 @@ def make_handler(app: BaristaHUDApp) -> type[BaseHTTPRequestHandler]:
 def main() -> None:
     load_dotenv()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--level-camera", default="0", help="OpenCV camera index or video path.")
+    parser.add_argument(
+        "--level-camera",
+        default="0",
+        help="macOS camera name (preferred; indices shift on replug), OpenCV index, or video path.",
+    )
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--server", default=None, help="RUA station URL override.")
     parser.add_argument("--model", default=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"))
