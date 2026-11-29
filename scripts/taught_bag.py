@@ -21,7 +21,10 @@ from taught_cup_to_plate import Abort, log  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def soft_move(T, p, o, speed, tag, min_open=0.03):
+BAG_MIN = 0.013   # empty close = 0.0114 (reached); B7 held at 0.0185 -> gripped/lost threshold
+
+
+def soft_move(T, p, o, speed, tag, min_open=None):
     """After the grasp: StoppedShort is NOT fatal (user, B6) - log, re-read state, continue; abort only if the bag is lost."""
     try:
         got = T.move(p, o, speed, tag)
@@ -29,6 +32,7 @@ def soft_move(T, p, o, speed, tag, min_open=0.03):
         got = T.pos()
         log(f"  {tag}: stopped short ({str(e)[:90]}) -> continuing from {got}")
     o_ = T.opening()
+    min_open = BAG_MIN if min_open is None else min_open
     if o_ < min_open:
         raise Abort(f"bag lost at {tag} (opening {o_:.4f} < {min_open})")
     return got
@@ -41,7 +45,7 @@ def tilt_o(x, y, tilt_deg, yaw):
 
 def do_drop(T, out, dp, od, pre_d, hold, yaw, a, res):
     """hold -> tilt-50 pre-drop (+10) -> drop pose (commanded, B1) -> release -> rise -> back to the hold pose."""
-    if T.opening() < 0.01:
+    if T.opening() < BAG_MIN:
         raise Abort("no bag in the gripper")
     T.move(*pre_d, 8, "pre drop")
     got = T.move(dp, od, 6, "drop pose")
@@ -74,7 +78,9 @@ def main():
     ap.add_argument("--retract-mm", type=float, default=0.0, help="after the lift, retract this far back along the approach before rising")
     ap.add_argument("--shift-xy", default="", help="shift the taught bag grasp by dx,dy mm")
     ap.add_argument("--drop-above", type=float, default=20.0)
+    ap.add_argument("--bag-min-open", type=float, default=BAG_MIN, help="gripped/lost threshold (default 0.013)")
     a = ap.parse_args()
+    globals()["BAG_MIN"] = a.bag_min_open
     T.DRY = a.dry_run
     out = Path(f"/tmp/rua-agent/taught/{a.run}"); out.mkdir(parents=True, exist_ok=True)
     T.LOGF = open(out / "log.txt", "a")
@@ -144,7 +150,7 @@ def main():
                 raise Abort("--from-hold needs --drop-pose")
             o = T.opening()
             log(f"from hold: {T.pos()} opening {o:.4f}")
-            if o < 0.01:
+            if o < BAG_MIN:
                 raise Abort("no bag in the gripper")
             do_drop(T, out, dp, od, pre_d, hold, yaw, a, res)
             return
@@ -180,7 +186,7 @@ def main():
             o1 = T.opening()
             log(f"CLOSE: kind {g.get('kind')} opening {o1:.4f} (taught {B['gripper_opening']})")
             T.H("camera", "snapshot", "--out", str(out / "wrist_closed.jpg"), "wrist")
-            if g.get("kind") != "stopped_short" or o1 < 0.01:
+            if g.get("kind") != "stopped_short" or o1 < BAG_MIN:
                 T.gripper(a.open)
                 if a.axis:
                     for t in ax_steps[::-1]:
@@ -199,19 +205,19 @@ def main():
             got = soft_move(T, [p_[0], p_[1], z + sag], ob, 5, f"lift{z:.0f}")
             o = T.opening()
             log(f"  lift z {z}: measured {got[2]:.1f} opening {o:.4f}")
-            if o < 0.01:
+            if o < BAG_MIN:
                 raise Abort("bag lost during the lift")
         for k, (p_, o_) in enumerate(tout):
             got = soft_move(T, [p_[0], p_[1], p_[2] + sag], o_, 6, f"out{k}")
             o = T.opening()
             log(f"  {p_} measured {got} opening {o:.4f}")
-            if o < 0.01:
+            if o < BAG_MIN:
                 raise Abort("bag lost while moving to the hold pose")
         o = T.opening()
         log(f"HOLD at {got}, opening {o:.4f}")
         T.H("camera", "snapshot", "--out", str(out / "wrist_hold.jpg"), "wrist")
-        res["result"] = "HOLDING_BAG" if o >= 0.01 else "BAG_LOST"
-        if a.drop_pose and o >= 0.01:
+        res["result"] = "HOLDING_BAG" if o >= BAG_MIN else "BAG_LOST"
+        if a.drop_pose and o >= BAG_MIN:
             do_drop(T, out, dp, od, pre_d, hold, yaw, a, res)
     except Abort as e:
         res["result"] = f"ABORT: {e}"
