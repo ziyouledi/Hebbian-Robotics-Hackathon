@@ -7,6 +7,8 @@ Earlier attempts and what we learned are listed at the bottom.
 ## Setup (already running; see memory note real-arm-setup)
 - The station is started by `scripts/start_station.sh` (RUA 0.1.11, shared registry `~/tools/so101-arm-configs`,
   `--camera wrist=0`, LiveKit from `.livekit.env`). The viewer is at http://127.0.0.1:8793/viewer/.
+- LiveKit cameras: see `docs/livekit.md`. The room has `wrist` and `overview-2` (overhead phone cam from a teammate,
+  shows gripper/cup/handle from above; best view to verify a lift). One-off grab: `scripts/livekit_grab`.
 - CLI: `H = uvx --from hebbian-rua==0.1.11 hebbian-rua` (run from `~/tools/rua-0.1.11`).
   **Show the user every command** and say which ones move the arm. Use `--expected-revision arm=<rev>` and
   `--speed-degrees-per-second` of 10–20 near objects. Run `H lease status` before acting:
@@ -111,3 +113,36 @@ Should the cup be grasped by the rim (top-down, recommended) or by its body from
 - NEXT TASK: rewrite phase 4 in grasp_green.py: after FINE (upright, strip centred), record the tool pose; apply the demo
   offset (upright aligned pose → rolled grasp pose [≈346,40,93], roll +92°), close, check stopped_short plus opening > 0.02
   after lift, and check that sticker pixels stay constant after the lift (rigid). Verify on the real arm; then test with the cup moved 2–3 cm.
+
+## Session 2026-11-29 ~13:30–13:55: scripts/grasp_handle.py iterations (all 3 FAILED to clamp)
+- Cup put back after the demo clamp; ref view taught at joints [-7.3,-7.5,73.8,-64.3,-87] → motions/handle_ref.json (u668 v341 A9650). Likely STALE: failed runs nudged the cup.
+- Run1: Cartesian align converged, but demo JOINT deltas from a different arm shape put the jaws 13 mm low (z 82.8 vs 95.6).
+- Run2: joint-space align diverged (servo ~1° deadband + load; 2° probes unreliable). Abandoned.
+- Run3: Cartesian align + demo Cartesian offsets + sag re-command. The jaws first swept in ~10 mm low (sag 7–10 mm when extended
+  and rolled vs 4–5 upright) and closed at z 91 (target 95.2) without aborting. Missed.
+- Facts: measured-vs-commanded z error is 4–10 mm and depends on pose and direction; image gains at the ref are ~5 px/mm lateral and ~5.8 px/mm z,
+  and depth from area is ~103 mm. Height is a scene constant: use the demo z, do not infer it from v.
+- User feedback: spatial perception must be fixed first. Plan: no-contact perception metric (align from 6–8 perturbed starts →
+  spread of the implied handle position), rolled-view axis check plus a positive/negative template gate, feed-forward sag at a standoff, enter high,
+  abort if more than 2.5 mm off. Gemini key still EMPTY (needed for the submission).
+
+## Overview camera + spatial calibration (2026-11-29 ~14:10) — NEW BASIS FOR GRASPING
+- The user added a fixed top-down phone camera, published in the LiveKit room `station-d57093ff42f6` as participant `overview-2`.
+  It is not in `hebbian-rua camera list`. Read it with `scripts/lk_overview_grab.py ROOM WHO OUT.jpg [N]`
+  (`set -a; source .livekit.env; set +a; uv run -q --with livekit --with livekit-api --with opencv-python-headless --with numpy python -I ...`).
+- Markers on the gripper: ORANGE-YELLOW on the upper fingertip, facing up when the wrist is rolled (yaw 92). Overview HSV (5,120,150)-(30,255,255), ROI u 450–950, v 300–660.
+  PINK is on the fixed-finger side, facing up when upright (yaw 0). HSV (150,70,120)-(179,255,255). BLUE is unusable (it clashes with the milk carton).
+- Homographies (measured tool XY → marker px): `motions/ovcal/homography_z105_yaw92_orange.json` (rolled, err <=1.5 mm, 1.87 px/mm)
+  and `homography_z105_pink.json` (upright; the pink is offset several cm from the tool point, so do not use it for the handle).
+  They were made by `scripts/ov_calib.py Z YAW` (7-point grid outside the box, x 262–300).
+- KEY RESULTS: the encoder-measured tool position agrees with the external camera to ~1 mm, so MEASURED poses are trustworthy and COMMANDED ones are not
+  (z sag 4–10 mm, x up to 8 mm at reach edge). Strip centre → rolled tool XY = (350.2, 37.2). The demo clamp tool (347, 40.8) projects
+  onto the strip centre (~5 mm off), so the overview + rolled homography reproduces the demo ground truth.
+
+## 14:31 — scripts/grasp_handle_ov.py: 2 clamps + lifts (iter 5, 7)
+- Overview phone moved ~14:15 -> recalibrated (motions/ovcal/homography_z105_yaw92_orange.json; old = *_cam1.json).
+- Target = H^-1(strip) + 10 mm radial + parallax correction (kz (-0.3,-0.8) px/mm, h 15 mm -> ~+5 x, -5 y).
+- Approach: z settled at the standoff only; constant commanded z near the handle (no z-decreasing moves); close at pre z ~103-104 measured.
+- Gates: encoder<=3 mm, bias-corrected overview residual<=3 mm, wrist cup width >=0.93*227, wrist handle frac in [0.15,0.7].
+- iter7: pre/close z 104.3 -> 107.1 after close, stopped_short 0.038, lift opening 0.036. Put-back nudges the cup 8-15 mm (it swings when lifted by the handle).
+- Config: configs/objects/cup_handle.json, configs/rig.json. place() not yet tested for a lateral move.

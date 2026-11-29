@@ -1,0 +1,70 @@
+{
+  "_doc": "Object-specific grasp parameters for scripts/grasp_handle_ov.py (black cup, green-strip handle). CLI flags override.",
+  "jaw_yaw_deg": 92.0,
+  "z_pre": 103.0,
+  "z_floor": 97.0,
+  "standoff_back_mm": 40.0,
+  "standoff_x_mm": 307.0,
+  "deep_mm": 4.0,
+  "lat_right_mm": 6.0,
+  "parallax_h_mm": 15.0,
+  "target_hsv": [
+    [
+      40,
+      60,
+      60
+    ],
+    [
+      86,
+      255,
+      255
+    ]
+  ],
+  "marker_hsv": [
+    [
+      5,
+      120,
+      150
+    ],
+    [
+      30,
+      255,
+      255
+    ]
+  ],
+  "hold_ref_image": "/tmp/rua-agent/resume_now.jpg",
+  "hold_cup_width_px": 227,
+  "cup_w_min_ratio": 0.86,
+  "wrist_fixed_finger_x": 575.0,
+  "wrist_moving_finger_x": 1100.0,
+  "wrist_centre_band": [
+    0.15,
+    0.7
+  ],
+  "wrist_z_step_mm": 3.0,
+  "gate_mm": 3.0,
+  "gate_drift_mm": 5.0,
+  "max_z_drop_on_close_mm": 5.0,
+  "gripper_open": 0.5,
+  "lift_mm": 10.0,
+  "place": {
+    "carry_z_min": 140.0,
+    "carry_speed": 8,
+    "release_z_expected": 104.0,
+    "z_step": 3.0,
+    "z_never_below": 26.0,
+    "destinations": {
+      "macbook_box_top": {
+        "tool_xy": [
+          326.6,
+          -128.0
+        ],
+        "surface_z": 67.0,
+        "note": "pan -24 deg; cup centre ~ (367,-146), >=20 mm footprint margin (overview estimate, +-15 mm)"
+      }
+    },
+    "start_above_mm": 15.0,
+    "lower_speed": 4
+  },
+  "_press_down_note": "no z-decreasing command near the handle; z settled at the standoff only"
+}

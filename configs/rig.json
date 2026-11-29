@@ -1,0 +1,36 @@
+{
+  "_doc": "Camera / calibration / arm constants for the SO-101 + overview phone rig.",
+  "room": "station-d57093ff42f6",
+  "overview_participant": "overview-2",
+  "homography": "motions/ovcal/homography_z105_yaw92_orange.json",
+  "homography_z_ref": 101.0,
+  "overview_roi": [
+    450,
+    950,
+    300,
+    660
+  ],
+  "parallax_kz_px_per_mm": [
+    -0.3,
+    -0.8
+  ],
+  "pan_axis_mm": [
+    38.8,
+    0.0
+  ],
+  "limits_mm": {
+    "x": [
+      240.0,
+      388.0
+    ],
+    "y": [
+      -200.0,
+      90.0
+    ],
+    "z": [
+      88.0,
+      175.0
+    ]
+  },
+  "effort_warn": 20.0
+}
