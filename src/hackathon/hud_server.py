@@ -24,6 +24,9 @@ from hebbian_rua.client.contract.station_api import ArmMode
 
 from hackathon.agent import build_liquid_monitor_from_layout, run_agent
 from hackathon.skills import DEFAULT_LAYOUT_PATH, HackathonRobotTools
+from hackathon.menu import load_menu
+from hackathon.order_server import OrderApp, qr_svg, serve_orders, start_tunnel
+from hackathon.orders import Order, OrderQueue
 from hackathon.vision import CupROI, LiquidLevelMonitor
 
 INDEX_HTML = """<!doctype html>
@@ -80,6 +83,19 @@ INDEX_HTML = """<!doctype html>
 
     <div class="sub">Tip: Click Top-Left Cup Rim then Bottom-Right Cup Base on video to update CupROI.</div>
     <div class="status" id="statusBox">Idle.</div>
+
+    <div class="gauge" id="cupPanel" style="display:none;border-color:#f59e0b;">
+      <div class="sub">Next drink</div>
+      <div id="cupText" style="font-size:22px;font-weight:800;margin:6px 0 10px;"></div>
+      <button class="primary" style="width:100%;background:#16a34a;border-color:#22c55e;" onclick="fetch('/api/cup-ready',{method:'POST'})">Cup ready, make it</button>
+    </div>
+
+    <div class="gauge" id="orderPanel" style="display:none">
+      <div style="font-weight:700;margin-bottom:8px;">Scan to order</div>
+      <img id="qr" alt="Order QR code" style="width:100%;background:#fff;border-radius:8px;">
+      <div class="sub" id="orderUrl" style="word-break:break-all;margin-top:6px;"></div>
+      <div class="status" id="queueBox" style="margin-top:10px;">No orders yet.</div>
+    </div>
   </div>
 
   <div class="hud">
@@ -131,6 +147,25 @@ setInterval(async () => {
     document.getElementById('fillBar').style.width = (s.fill_ratio ? Math.min(100, s.fill_ratio * 100) : 0) + '%';
     document.getElementById('modeText').textContent = `Mode: ${s.active_mode} | ${s.fps.toFixed(0)} FPS | valid=${s.valid}`;
     document.getElementById('statusBox').textContent = s.job_status;
+    const cp = document.getElementById('cupPanel');
+    if (s.next_cup) {
+      cp.style.display = '';
+      document.getElementById('cupText').textContent =
+        `#${s.next_cup.order_id} ${s.next_cup.drink}: put ${s.next_cup.cup === 'water' ? 'a WATER cup' : 'an EMPTY cup'}`;
+    } else { cp.style.display = 'none'; }
+    if (s.order_url) {
+      const panel = document.getElementById('orderPanel');
+      if (panel.style.display === 'none' || document.getElementById('orderUrl').textContent !== s.order_url) {
+        panel.style.display = '';
+        document.getElementById('qr').src = '/qr.svg?u=' + encodeURIComponent(s.order_url);
+        document.getElementById('orderUrl').textContent = s.order_url;
+      }
+      const q = s.orders || {};
+      const lines = [];
+      if (q.making) lines.push(`Making  #${q.making.order_id} ${q.making.item.name}`);
+      (q.queued || []).forEach(o => lines.push(`Queued  #${o.order_id} ${o.item.name}`));
+      document.getElementById('queueBox').textContent = lines.length ? lines.join('\\n') : 'No orders waiting.';
+    }
   } catch (e) {}
 }, 150);
 </script>
@@ -155,6 +190,39 @@ class BaristaHUDApp:
         self._lock = threading.Lock()
         self.job_status = "Ready."
         self._busy = False
+        self.orders: OrderQueue | None = None
+        self.order_url: str | None = None
+        self.cup_ready = threading.Event()  # operator presses "Cup ready" after setting out the right cup
+        self.next_cup: dict | None = None
+
+    def pour_for_order(self, order: Order) -> str:
+        """Order-queue executor: ask the operator for the right cup, wait for "Cup ready",
+        then run the item's steps (e.g. steep_tea_bag → pour_milk_until) under one lease."""
+        item = order.item
+        cup = "a cup of PLAIN WATER" if item.cup == "water" else "an EMPTY cup"
+        with self._lock:
+            self.next_cup = {"order_id": order.id, "drink": item.name, "cup": item.cup}
+            self.job_status = f"Order #{order.id} {item.name}: put {cup} in place, then press Cup ready."
+        self.cup_ready.clear()
+        self.cup_ready.wait()
+        while True:
+            with self._lock:
+                if not self._busy:
+                    self._busy = True
+                    self.next_cup = None
+                    self.job_status = f"Making order #{order.id}: {item.name}"
+                    break
+            time.sleep(0.2)
+        try:
+            text, is_error = asyncio.run(self._run_steps(list(item.steps), label=f"order_{order.id}"))
+            with self._lock:
+                self.job_status = f"Order #{order.id} {'FAILED' if is_error else 'done'}: {text}"
+            if is_error:
+                raise RuntimeError(text)
+            return text
+        finally:
+            with self._lock:
+                self._busy = False
 
     def trigger_order(self, prompt: str, direct_ratio: float | None) -> bool:
         with self._lock:
@@ -166,7 +234,7 @@ class BaristaHUDApp:
         def _worker() -> None:
             try:
                 if direct_ratio is not None:
-                    res = asyncio.run(self._run_direct_pour(direct_ratio))
+                    res, _ = asyncio.run(self._run_direct_pour(direct_ratio))
                 else:
                     res = asyncio.run(
                         run_agent(
@@ -190,11 +258,17 @@ class BaristaHUDApp:
         threading.Thread(target=_worker, daemon=True).start()
         return True
 
-    async def _run_direct_pour(self, ratio: float) -> str:
+    async def _run_direct_pour(self, ratio: float) -> tuple[str, bool]:
+        return await self._run_steps(
+            [{"tool": "pour_milk_until", "args": {"target_fill_ratio": ratio}}], label=f"direct_pour_{ratio}"
+        )
+
+    async def _run_steps(self, steps: list[dict], *, label: str) -> tuple[str, bool]:
+        """Run menu steps one by one under a single lease; stop at the first failed step."""
         async with StationClient(self.station_url) as station:
             arm_name = await station.resolve_arm_name(None)
             arm = station.arm(arm_name)
-            async with station.holding_lease(f"direct_pour_{ratio}", required_cameras=[]) as lease:
+            async with station.holding_lease(label, required_cameras=[]) as lease:
                 if (await arm.state()).mode != ArmMode.holding:
                     await arm.enable()
                 tools = HackathonRobotTools(
@@ -204,16 +278,15 @@ class BaristaHUDApp:
                     liquid_monitor=self.monitor,
                     layout_path=self.layout_path,
                 )
-                out = await tools.execute(
-                    [
-                        RobotToolCall(
-                            call_id="direct-1",
-                            name="pour_milk_until",
-                            arguments={"target_fill_ratio": ratio},
-                        )
-                    ]
-                )
-                return out[0].text
+                done: list[str] = []
+                for i, step in enumerate(steps, 1):
+                    out = await tools.execute(
+                        [RobotToolCall(call_id=f"{label}-{i}", name=step["tool"], arguments=dict(step.get("args", {})))]
+                    )
+                    done.append(out[0].text)
+                    if out[0].is_error:
+                        return f"step {i}/{len(steps)} {step['tool']} failed: " + " | ".join(done), True
+                return " | ".join(done), False
 
     def emergency_stop(self) -> None:
         async def _stop() -> None:
@@ -270,6 +343,16 @@ def make_handler(app: BaristaHUDApp) -> type[BaseHTTPRequestHandler]:
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
+            elif self.path.startswith("/qr.svg"):
+                if not app.order_url:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                raw = qr_svg(app.order_url).encode()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "image/svg+xml")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
             elif self.path == "/api/state":
                 r = app.monitor.latest()
                 self._send_json(
@@ -279,6 +362,9 @@ def make_handler(app: BaristaHUDApp) -> type[BaseHTTPRequestHandler]:
                         "active_mode": r.active_mode,
                         "fps": r.fps,
                         "job_status": app.job_status,
+                        "order_url": app.order_url,
+                        "next_cup": app.next_cup,
+                        "orders": app.orders.snapshot() if app.orders else None,
                     }
                 )
             elif self.path == "/stream.mjpg":
@@ -311,6 +397,9 @@ def make_handler(app: BaristaHUDApp) -> type[BaseHTTPRequestHandler]:
                     baseline_ratio=app.monitor.analyzer.initial_baseline_ratio
                 )
                 self._send_json({"ok": True})
+            elif self.path == "/api/cup-ready":
+                app.cup_ready.set()
+                self._send_json({"ok": True})
             elif self.path == "/api/stop":
                 app.emergency_stop()
                 self._send_json({"ok": True})
@@ -334,6 +423,14 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--server", default=None, help="RUA station URL override.")
     parser.add_argument("--model", default=os.environ.get("GEMINI_MODEL", "gemini-4-neon"))
+    parser.add_argument(
+        "--order-port",
+        type=int,
+        default=8090,
+        help="Phone ordering server port (separate from this HUD so a tunnel never exposes /api/stop). 0 disables.",
+    )
+    parser.add_argument("--tunnel", action="store_true", help="Open a Cloudflare quick tunnel to the order port.")
+    parser.add_argument("--public-url", default=None, help="Use this URL in the QR code instead of a tunnel.")
     args = parser.parse_args()
 
     cam_src: int | str = int(args.level_camera) if str(args.level_camera).isdigit() else args.level_camera
@@ -341,6 +438,15 @@ def main() -> None:
     monitor.start()
 
     app = BaristaHUDApp(monitor, station_url=args.server, model=args.model)
+    tunnel = None
+    if args.order_port:
+        app.orders = OrderQueue(app.pour_for_order).start()
+        serve_orders(OrderApp(load_menu(), app.orders), args.order_port)
+        base = args.public_url or f"http://127.0.0.1:{args.order_port}"
+        if args.tunnel:
+            tunnel, base = start_tunnel(args.order_port)
+        app.order_url = base.rstrip("/") + "/order"
+        print(f"Phone ordering at {app.order_url}")
     httpd = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(app))
     print(f"Barista HUD running at http://127.0.0.1:{args.port} (camera={cam_src})")
     try:
@@ -349,6 +455,8 @@ def main() -> None:
         pass
     finally:
         monitor.stop()
+        if tunnel is not None:
+            tunnel.terminate()
 
 
 if __name__ == "__main__":

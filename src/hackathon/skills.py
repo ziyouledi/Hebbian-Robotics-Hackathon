@@ -13,7 +13,7 @@ import json
 import math
 from pathlib import Path
 import time
-from typing import Any
+from typing import Literal, Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -73,6 +73,9 @@ class SteepTeaBagArgs(BaseModel):
     )
 
 
+PITCHER_GRASP_WAYPOINT = {"milk": "pitcher_handle_grasp", "coffee": "coffee_jug_handle_grasp"}
+
+
 class PourMilkUntilArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     target_fill_ratio: float = Field(
@@ -83,6 +86,13 @@ class PourMilkUntilArgs(BaseModel):
     already_holding_pitcher: bool | None = Field(
         default=None,
         description="Override whether the gripper is already holding the pitcher (Level 1 mode).",
+    )
+    pitcher: Literal["milk", "coffee"] = Field(
+        default="milk",
+        description=(
+            "Which jug to pour from: 'milk' (waypoint pitcher_handle_grasp) or 'coffee', the "
+            "pre-brewed coffee jug (waypoint coffee_jug_handle_grasp). Same level-controlled pour."
+        ),
     )
 
 
@@ -150,7 +160,7 @@ class HackathonRobotTools(RobotTools):
             RobotToolSpec(
                 name="pour_milk_until",
                 description=(
-                    "Pour milk into the cup using wrist_roll while monitoring real-time side-view "
+                    "Pour milk (or, with pitcher='coffee', pre-brewed coffee) into the cup using wrist_roll while monitoring real-time side-view "
                     "liquid level, slowing down near the target, stopping immediately when filled "
                     "to target_fill_ratio, and returning the pitcher upright."
                 ),
@@ -308,7 +318,16 @@ class HackathonRobotTools(RobotTools):
             self.liquid_monitor.set_target_overlay(args.target_fill_ratio)
 
         # Step 1: Pick pitcher from fixed riser slot if not in Level-1 (hand-loaded) mode
-        grasp_spec = wps.get("pitcher_handle_grasp")
+        grasp_key = PITCHER_GRASP_WAYPOINT[args.pitcher]
+        grasp_spec = wps.get(grasp_key)
+        if args.pitcher != "milk" and not already_holding and not grasp_spec:
+            # Without this the pour below would tilt an empty gripper; teach it with scripts/teach_poses.py.
+            return RobotToolResult(
+                call,
+                f"No waypoint '{grasp_key}' in the station layout; teach the {args.pitcher} jug grasp first.",
+                is_error=True,
+                data={"error": "missing_waypoint", "waypoint": grasp_key},
+            )
         pour_spec = wps.get("pour_ready_pose")
         lift_joints: list[float] | None = None
         grasp_joints: list[float] | None = None
