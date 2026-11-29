@@ -1042,9 +1042,9 @@ PHONE_HTML = r"""<!doctype html>
         <path class="steam-line s3" d="M44 50 C40 42, 48 34, 43 24" stroke="#FFFDF9" stroke-width="2" stroke-linecap="round"/>
       </svg>
     </div>
-    <div class="badge">阿发咖啡店 · SO-101 ROBOT BARISTA</div>
+    <div class="badge">阿发咖啡厅 · SO-101 ROBOT BARISTA</div>
     <h1>Ah Huat <span>Barista</span></h1>
-    <p class="sub">Tell Auntie your Teh or Kopi, or tap any cup below — our robot arm brews it fresh.</p>
+    <p class="sub">Chope your Teh or Kopi with Auntie, or tap any cup below — our robot arm brews it fresh.</p>
   </header>
 
   <section id="tickets" class="tickets-wrap hidden" aria-live="polite"></section>
@@ -1066,16 +1066,16 @@ PHONE_HTML = r"""<!doctype html>
   </section>
 
   <section class="card voice" id="voiceCard">
-    <button class="mic" id="mic" type="button" aria-label="Hold to talk">
+    <button class="mic" id="mic" type="button" aria-label="Hold to order">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="9" y="2" width="6" height="12" rx="3"/>
         <path d="M5 10a7 7 0 0 0 14 0"/>
         <line x1="12" y1="17" x2="12" y2="21"/>
         <line x1="8" y1="21" x2="16" y2="21"/>
       </svg>
-      <span id="micLabel">Hold to talk</span>
+      <span id="micLabel">Hold to order</span>
     </button>
-    <p class="hint-box" id="hint">Try “Auntie, one Kopi C!” or “Teh O, thanks”</p>
+    <p class="hint-box" id="hint">Try “Auntie, one Kopi C!” or “Teh O, thanks ah!”</p>
     <div id="confirm" class="hidden">
       <p class="heard">Heard <q id="heardText"></q></p>
       <p class="pick" id="askText"></p>
@@ -1166,18 +1166,23 @@ async function order(url, body) {
 }
 
 const statusText = (o) => o.status === 'queued' ? (o.position === 0 ? 'Next up' : `${o.position} ahead`)
-  : o.status === 'making' ? 'Brewing now' : o.status === 'done' ? 'Ready!' : 'Order failed';
+  : o.status === 'making' ? 'Brewing now' : o.status === 'done' ? 'Swee! Ready' : 'Alamak, failed';
 
 const statusPct = (o) => o.status === 'queued' ? (o.position === 0 ? 28 : 14)
   : o.status === 'making' ? 76 : o.status === 'done' ? 100 : 100;
 
 const statusStage = (o) => o.status === 'queued'
-  ? (o.position === 0 ? 'Setting out your cup at the counter…' : `Queued behind ${o.position} order${o.position === 1 ? '' : 's'}…`)
-  : o.status === 'making' ? 'Robot arm is steeping & pouring…'
-  : o.status === 'done' ? 'Freshly poured — collect at the counter!'
-  : 'Something went wrong — ask the barista.';
+  ? (o.position === 0 ? 'Auntie is setting out your cup…' : `Behind ${o.position} cup${o.position === 1 ? '' : 's'} — steady lah…`)
+  : o.status === 'making' ? 'Robot arm is steeping & pulling your cup…'
+  : o.status === 'done' ? 'Hot & ready — collect at the counter!'
+  : 'Something went wrong — wave at the barista.';
 
-function showOrder(o) { mine.unshift(o.order_id); render(o); if (navigator.vibrate) navigator.vibrate(30); }
+function showOrder(o) {
+  mine.unshift(o.order_id);
+  render(o);
+  if (navigator.vibrate) navigator.vibrate(30);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
 
 const tickets = {};
 function render(o) {
@@ -1239,7 +1244,7 @@ async function startRec(ev) {
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   rec.onstop = send;
   rec.start(); startedAt = Date.now();
-  mic.classList.add('rec'); micLabel.textContent = 'Listening…'; setHint('Release when you are done.');
+  mic.classList.add('rec'); micLabel.textContent = 'Listening…'; setHint('Release when done!');
   setUncleMood('listening');
   stopTimer = setTimeout(stopRec, 8000);
 }
@@ -1248,7 +1253,7 @@ function stopRec() {
   clearTimeout(stopTimer);
   if (!rec) return;
   if (rec.state !== 'inactive') rec.stop();
-  mic.classList.remove('rec'); micLabel.textContent = 'Hold to talk';
+  mic.classList.remove('rec'); micLabel.textContent = 'Hold to order';
   setUncleMood('');
 }
 
@@ -1288,7 +1293,7 @@ function showConfirm(d) {
 
 function resetVoice() {
   $('confirm').classList.add('hidden'); mic.classList.remove('hidden'); $('hint').classList.remove('hidden');
-  if (canRecord) setHint('Try “Auntie, one Kopi C!” or “Teh O, thanks”');
+  if (canRecord) setHint('Try “Auntie, one Kopi C!” or “Teh O, thanks ah!”');
 }
 
 
@@ -1370,14 +1375,14 @@ async function liveStart(ev) {
   if (!(await liveConnect())) { liveOK = false; return startRec(ev); }
   stopPlayback();
   live.holding = true;
-  mic.classList.add('rec'); micLabel.textContent = 'Listening…'; setHint('Release when you are done.');
+  mic.classList.add('rec'); micLabel.textContent = 'Listening…'; setHint('Release when done!');
   setUncleMood('listening');
 }
 
 function liveStop() {
   if (!live.holding) return;
   live.holding = false;
-  mic.classList.remove('rec'); micLabel.textContent = 'Hold to talk';
+  mic.classList.remove('rec'); micLabel.textContent = 'Hold to order';
   setUncleMood('');
   live.flushing = true; live.node.port.postMessage('flush');
   setTimeout(() => { if (live.ws && live.ws.readyState === 1) live.ws.send(JSON.stringify({type: 'commit'})); }, 60);
