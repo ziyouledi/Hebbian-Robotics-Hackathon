@@ -75,6 +75,10 @@ def main():
     ap.add_argument("--grasp-pose", default="bag_grasp", help="pose name in poses.json (bag_grasp2 = hand-corrected)")
     ap.add_argument("--resume-holding", action="store_true", help="bag already gripped (stopped-short lift): continue lift/transit/drop")
     ap.add_argument("--max-low-mm", type=float, default=6.0, help="accept a grasp up to this far below the taught z (no up-correct)")
+    ap.add_argument("--gemini", action="store_true", help="opt-in: Gemini absolute (+user_adjust) correction onto --grasp-pose")
+    ap.add_argument("--gemini-max-mm", type=float, default=20.0)
+    ap.add_argument("--gemini-fallback-xy", default="", help="shift used when Gemini gives no correction, e.g. -16.5,-0.5")
+    ap.add_argument("--grip-test", action="store_true", help="close, report, re-open IN PLACE and withdraw (no lift)")
     ap.add_argument("--fine", action="store_true", help="old fine-stepped motion (default: few key points, 17:36)")
     ap.add_argument("--axis", type=float, default=0.0, help="enter/exit along the grasp approach axis this far (mm), e.g. 75")
     ap.add_argument("--retract-mm", type=float, default=0.0, help="after the lift, retract this far back along the approach before rising")
@@ -89,6 +93,23 @@ def main():
     P = {p["pose"]: p for p in json.loads((ROOT / a.poses).read_text())["poses"]}
     B = P[a.grasp_pose]
     b, ob = B["tool"]["position_mm"], B["tool"]["orientation"]
+    gem = None
+    if a.gemini and not (a.from_hold or a.resume_holding):   # opt-in Gemini (absolute + user_adjust) onto --grasp-pose
+        flags, calib = T.run_gemini_calib("bag", a.grasp_pose, a.gemini_max_mm)
+        log(f"GEMINI: {calib} -> flags '{flags}'")
+        gem = dict(calib=calib, flags=flags)
+        for f in flags.split():
+            k, _, v = f.partition("=")
+            if k == "--shift-xy":
+                dx, dy = (float(q) for q in v.split(","))
+                if a.shift_xy:
+                    ox, oy = (float(q) for q in a.shift_xy.split(","))
+                    dx, dy = dx + ox, dy + oy
+                a.shift_xy = f"{dx},{dy}"
+        if not flags:
+            if a.gemini_fallback_xy and not a.shift_xy:
+                a.shift_xy = a.gemini_fallback_xy
+            log(f"GEMINI: no correction applied (SKIP / > cap / failed) -> fallback shift '{a.shift_xy or 'none'}'")
     if a.shift_xy:                              # e.g. Gemini relative correction; approach re-aimed radially (5-DOF)
         sx, sy = (float(v) for v in a.shift_xy.split(","))
         b = [b[0] + sx, b[1] + sy, b[2]]
@@ -186,13 +207,14 @@ def main():
                 zc += b[2] - got[2]
                 got = T.move([b[0], b[1], zc], ob, 3, "up-correct")
             log(f"at grasp: measured {got} vs taught {b} (xy {math.dist(got[:2], b[:2]):.1f}, dz {got[2] - b[2]:+.1f}), cmd z {zc:.1f}")
+            res["grasp_measured"] = got
             T.H("camera", "snapshot", "--out", str(out / "wrist_pre.jpg"), "wrist")
             g = T.gripper(0.0)
             time.sleep(0.5)
             o1 = T.opening()
             log(f"CLOSE: kind {g.get('kind')} opening {o1:.4f} (taught {B['gripper_opening']})")
             T.H("camera", "snapshot", "--out", str(out / "wrist_closed.jpg"), "wrist")
-            if g.get("kind") != "stopped_short" or o1 < BAG_MIN:
+            if a.grip_test or g.get("kind") != "stopped_short" or o1 < BAG_MIN:
                 # empty close: get safely out; StoppedShort on the exit is NOT fatal (near the reach limit)
                 T.gripper(a.open)
                 if a.axis:
@@ -202,7 +224,7 @@ def main():
                         soft_move(T, p_, o_, 10, "exit up", min_open=0.0)
                 else:
                     soft_move(T, [b[0], b[1], zc + a.hover_dz], ob, 6, "retreat up", min_open=0.0)
-                res["result"] = "BAG_MISSED"
+                res["result"] = "GRIP_TEST" if a.grip_test else "BAG_MISSED"
                 res["close"] = {"kind": g.get("kind"), "opening": o1}
                 log(f"BAG_MISSED: close {g.get('kind')} opening {o1:.4f}; opened and withdrawn to {T.pos()}")
                 return
@@ -235,6 +257,9 @@ def main():
         res["result"] = f"ABORT: {e}"
         log(f"ABORT: {e}")
     finally:
+        if a.gemini:
+            T.log_selfcal(dict(run=a.run, time=time.strftime("%F %T"), target="bag", pose=a.grasp_pose, gemini=gem,
+                               grasp_measured=res.get("grasp_measured"), close=res.get("close"), result=res.get("result")))
         (out / "result.json").write_text(json.dumps(res, indent=1, default=str))
         log(f"RESULT {res['result']}  files: {out}")
 

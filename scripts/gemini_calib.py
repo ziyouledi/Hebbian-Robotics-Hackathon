@@ -95,17 +95,38 @@ def flags_for(target: str, dmm, target_xy) -> str:
     return f"--shift-right-mm={round(right, 1) + 0.0} --deeper-mm={round(deeper, 1) + 0.0}"
 
 
-def absolute_dmm(target: str, gemini_px, cam, bias: dict):
+RIM_PROMPT = {"black_cup": "the centre of the circular top opening (rim) of the black cup"}
+
+
+def handle_from_rim(rim_xy, strip_xy, length_mm: float) -> np.ndarray:
+    """Grasp point on the handle = cup rim centre + length_mm along the (rim -> green strip) direction.
+    17:45 diagnosis: the strip moves ~10 mm with cup rotation while the rim centre stays put; with the A22 ground truth
+    (rim (350.1,-133.3), strip (315.1,-139.4)) the A22 grasp lies ~29 mm along that ray (1.8 mm off it)."""
+    r = np.asarray(rim_xy, float)[:2]
+    d = np.asarray(strip_xy, float)[:2] - r
+    n = float(np.hypot(*d))
+    if n < 1e-6:
+        raise ValueError("rim and strip coincide")
+    return r + length_mm * d / n
+
+
+def absolute_dmm(target: str, gemini_px, cam, bias: dict, pose_name: str | None = None, rim_px=None):
     """-> (target_xy, dmm = target - taught pose xy, bias entry). Taught xy = same frame the bias labels use."""
     sys.path.insert(0, str(ROOT / "src"))
     from hackathon.real import gemini_bias as gb
     T = TARGETS[target]
     b = bias["objects"][T["label"]]
     w = cam.pixel_to_world(float(gemini_px[0]), float(gemini_px[1]), float(b["z_plane"]))
-    tgt = gb.apply(b, w[:2])
+    rm = b.get("rim_model")
+    if rm and rim_px is not None:            # rotation-aware handle model (cup): rim centre + L along rim->strip
+        wr = cam.pixel_to_world(float(rim_px[0]), float(rim_px[1]), float(rm["z_rim"]))
+        tgt = handle_from_rim(wr[:2], w[:2], float(rm["length_mm"]))
+        b = dict(b, model="rim_model", n=rm.get("n", 1), loo_rms=rm.get("loo_rms") or 0.0, confidence=rm.get("confidence", "low"))
+    else:
+        tgt = gb.apply(b, w[:2])
     if b.get("user_adjust_mm"):                         # user feedback term (e.g. bag ~10 mm too far forward, 17:35)
         tgt = np.asarray(tgt, float) + np.asarray(b["user_adjust_mm"], float)
-    pose = {p["pose"]: p for p in json.loads(POSES.read_text())["poses"]}[T["pose"]]
+    pose = {p["pose"]: p for p in json.loads(POSES.read_text())["poses"]}[pose_name or T["pose"]]
     txy = pose["tool"].get("commanded_mm", pose["tool"]["position_mm"])[:2]
     return tgt, tgt - np.asarray(txy, float), b
 
@@ -127,7 +148,8 @@ def measure(img, target: str, locate, hsv=None, n: int = 1) -> dict:
         h = hsv(img, g) if hsv else None
         out["hsv_px"] = None if h is None else [round(float(v), 1) for v in h]
         out["gemini_hsv_px"] = None if h is None else round(float(np.hypot(*(np.array(h) - g))), 1)
-        agree = h is not None and out["gemini_hsv_px"] <= AGREE_PX
+        out["hsv_agree"] = bool(h is not None and out["gemini_hsv_px"] <= AGREE_PX)
+        agree = True   # user 17:59 "ignore the green tag": Gemini alone decides; HSV is logged only
     else:
         sp = [math.dist(a, b) for a in out["calls"] for b in out["calls"]]
         out["call_spread_px"] = round(max(sp), 1) if sp else 0.0
@@ -197,6 +219,7 @@ def main(argv=None):
     ap.add_argument("--apply-max-mm", type=float, default=15.0)
     ap.add_argument("--image", help="offline frame instead of a live LiveKit grab")
     ap.add_argument("--timeout", type=float, default=10.0, help="Gemini budget (s) for the whole measurement")
+    ap.add_argument("--pose", default=None, help="taught pose to shift (default: the target's pose)")
     a = ap.parse_args(argv)
     t0 = time.time()
     ts = time.strftime("%H%M%S")
@@ -207,14 +230,15 @@ def main(argv=None):
         import cv2
         load_env()
         T = TARGETS[a.target]
-        pose = {p["pose"]: p for p in json.loads(POSES.read_text())["poses"]}[T["pose"]]
+        pose_name = a.pose or T["pose"]
+        pose = {p["pose"]: p for p in json.loads(POSES.read_text())["poses"]}[pose_name]
         txy = pose["tool"].get("commanded_mm", pose["tool"]["position_mm"])[:2]
         work = Path("/tmp/rua-agent/gemini_calib"); work.mkdir(parents=True, exist_ok=True)
         frame = Path(a.image) if a.image else work / f"{a.target}_{ts}.jpg"
         img = cv2.imread(str(frame)) if a.image else grab(frame)
         n = 3 if a.save_reference else (2 if a.target == "bag" else 1)  # same n in absolute mode
         locate, model = live_locate(a.timeout if a.save_reference else a.timeout / n)
-        rec.update(model=model, pose=T["pose"], frame=str(frame))
+        rec.update(model=model, pose=pose_name, frame=str(frame))
         tg = time.time()
         m = measure(img, a.target, locate, live_hsv, n=n)
         rec.update(now=m, gemini_s=round(time.time() - tg, 2))
@@ -234,7 +258,13 @@ def main(argv=None):
             sys.path.insert(0, str(ROOT / "src"))
             from hackathon.real.camera_pose import load_pose
             bias = json.loads(BIAS.read_text())
-            tgt, dmm, b = absolute_dmm(a.target, m["gemini_px"], load_pose(), bias)
+            rim_px = None
+            if a.target == "cup" and bias["objects"][TARGETS["cup"]["label"]].get("rim_model"):
+                rr = locate(img, RIM_PROMPT)
+                if "black_cup" in rr:
+                    rim_px = [round(float(v), 1) for v in rr["black_cup"][:2]]
+                rec["rim_px"] = rim_px
+            tgt, dmm, b = absolute_dmm(a.target, m["gemini_px"], load_pose(), bias, pose_name, rim_px)
             dec, why = decide(dmm, a.apply_max_mm, m["agree"])
             f = flags_for(a.target, dmm, txy)
             rec.update(target_xy=[round(float(v), 1) for v in tgt], taught_xy=txy, dmm=[round(float(v), 1) for v in dmm],

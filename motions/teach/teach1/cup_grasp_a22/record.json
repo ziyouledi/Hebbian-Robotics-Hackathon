@@ -1,0 +1,135 @@
+{
+ "set": "teach1",
+ "pose": "cup_grasp_a22",
+ "time": "2026-11-29 17:43:13",
+ "note": "",
+ "joint_names": [
+  "shoulder_pan",
+  "shoulder_lift",
+  "elbow_flex",
+  "wrist_flex",
+  "wrist_roll"
+ ],
+ "joints_deg": [
+  25.7,
+  -6.0,
+  48.9,
+  -30.0,
+  2.7
+ ],
+ "tool": {
+  "position_mm": [
+   320.4,
+   -134.8,
+   105.3
+  ],
+  "orientation": {
+   "approach": [
+    0.8782,
+    -0.423,
+    -0.2231
+   ],
+   "degrees_from_down": 77.1,
+   "jaw_yaw_degrees": 114.72631816896039,
+   "jaw_yaw_reference": "world_x"
+  },
+  "quaternion": [
+   0.1749,
+   0.7622,
+   -0.138,
+   0.6078
+  ]
+ },
+ "gripper_opening": 0.4964,
+ "mode": "holding",
+ "overview_px": {
+  "green": {
+   "u": 687.0434782608696,
+   "v": 152.11573790569503,
+   "area": 1633,
+   "bbox": [
+    660,
+    120,
+    56,
+    68
+   ],
+   "axis_deg": 54.17,
+   "elongation": 2.6
+  },
+  "pink_plate": {
+   "u": 584.2371796539612,
+   "v": 449.51484324183684,
+   "area": 38435,
+   "bbox": [
+    476,
+    331,
+    232,
+    241
+   ],
+   "axis_deg": -71.26,
+   "elongation": 1.21
+  },
+  "pink_sticker": null,
+  "orange": {
+   "u": 1064.1819184123483,
+   "v": 695.3825799338479,
+   "area": 907,
+   "bbox": [
+    1046,
+    674,
+    48,
+    46
+   ],
+   "axis_deg": -89.1,
+   "elongation": 1.1
+  }
+ },
+ "gemini": {
+  "model": "gemini-3.8-flash",
+  "seconds": 3.8,
+  "points": {
+   "black_cup": [
+    636.16,
+    115.2,
+    0.95
+   ],
+   "green_strip": [
+    680.96,
+    146.16,
+    0.9
+   ],
+   "cup_opening": [
+    590.08,
+    422.64,
+    0.95
+   ],
+   "pink_plate": [
+    595.2,
+    452.88,
+    0.95
+   ],
+   "coffee_bag": [
+    463.36,
+    571.6800000000001,
+    0.85
+   ],
+   "macbook_box": [
+    734.7199999999999,
+    95.04,
+    0.9
+   ],
+   "gripper_tip": [
+    677.12,
+    83.52000000000001,
+    0.8
+   ]
+  },
+  "error": null
+ },
+ "files": {
+  "state": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/cup_grasp_a22/state.json",
+  "wrist": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/cup_grasp_a22/wrist.jpg",
+  "overview_raw": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/cup_grasp_a22/overview_raw.jpg",
+  "overview": "/Users/songyy/fast/hackathon/261129-Hebbian-Robotics-Hackathon/motions/teach/teach1/cup_grasp_a22/overview.jpg"
+ }
+}

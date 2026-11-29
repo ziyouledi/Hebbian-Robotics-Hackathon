@@ -115,6 +115,84 @@ def gripper(x):
     return g
 
 
+def is_doubtful(close_open, start_open, strip_shift_px, lift_verified, doubt_drop=0.008, doubt_open=0.0,
+                 doubt_shift_px=15.0) -> bool:
+    """Recalibrated 17:50 (G1 0.0442 / G2 0.0356 = good deep grips): doubt = carry drop > doubt_drop, overview lift
+    check failed, or big wrist strip shift (close >doubt_open only if enabled). Weak/empty close is gated earlier."""
+    return ((close_open or 0.0) - start_open > doubt_drop or (doubt_open > 0 and (close_open or 0.0) > doubt_open)
+            or (strip_shift_px or 0.0) > doubt_shift_px or lift_verified is False)
+
+
+def release_dip_mm(dip_mm: float) -> float:
+    """User 17:52: after opening at the put-back, ALWAYS descend (default 10 mm) before withdrawing; 0 no longer disables."""
+    return dip_mm if dip_mm and dip_mm > 0 else 10.0
+
+
+def run_gemini_calib(target, pose, max_mm=20.0, timeout=30.0):
+    """--gemini: gemini_calib absolute on a fresh overview frame -> (flags str, record path). Never raises."""
+    import subprocess
+    try:
+        r = subprocess.run([sys.executable, str(ROOT / "scripts/gemini_calib.py"), "--target", target, "--mode", "absolute",
+                            "--pose", pose, "--apply-max-mm", f"{max_mm:g}", "--timeout", f"{timeout:g}"],
+                           capture_output=True, text=True, timeout=150, cwd=str(ROOT))
+        lines = [l for l in r.stdout.splitlines() if l.strip()]
+        calib = next((l for l in lines if l.startswith("CALIB")), "")
+        flags = lines[-1][len("FLAGS"):].strip() if lines and lines[-1].startswith("FLAGS") else ""
+        return flags, calib
+    except Exception as e:  # noqa: BLE001
+        return "", f"gemini_calib failed: {e}"
+
+
+def log_selfcal(row):
+    """Append a Gemini-estimate vs measured-grasp row (selfcal dataset)."""
+    try:
+        with (ROOT / "motions/gemini_log/selfcal_runs.jsonl").open("a") as fh:
+            fh.write(json.dumps(row, default=str) + "\n")
+    except Exception as e:  # noqa: BLE001
+        log(f"selfcal log failed: {e}")
+
+
+def ov_grab(path):
+    """Overview-2 frame via LiveKit (uv subprocess) -> path or None."""
+    import os
+    import subprocess
+    try:
+        env = dict(os.environ)
+        for name in (".env", ".livekit.env"):
+            f = ROOT / name
+            if f.exists():
+                for line in f.read_text().splitlines():
+                    line = line.strip()
+                    if line and not line.startswith("#") and "=" in line:
+                        k, v = line.split("=", 1)
+                        env.setdefault(k.replace("export ", "").strip(), v.strip().strip('"').strip("'"))
+        subprocess.run(["uv", "run", "-q", "--with", "livekit", "--with", "livekit-api", "--with", "opencv-python-headless",
+                        "--with", "numpy", "python", "-I", str(ROOT / "scripts/lk_overview_grab.py"), "station-d57093ff42f6",
+                        "overview-2", str(path), "1"], env=env, capture_output=True, timeout=45)
+        return path if Path(path).exists() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def cup_shift_px(before, after, roi=(560, 40, 760, 220)):
+    """Dark cup-body blob centroid shift (px) between two overview frames, or None."""
+    import cv2
+    import numpy as np
+    out = []
+    for f in (before, after):
+        im = None if f is None else cv2.imread(str(f))
+        if im is None:
+            return None
+        x0, y0, x1, y1 = roi
+        m = (cv2.cvtColor(im[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY) < 70).astype(np.uint8)
+        n, _, st_, c = cv2.connectedComponentsWithStats(m)
+        if n < 2:
+            return None
+        i = 1 + int(np.argmax(st_[1:, 4]))
+        out.append(c[i])
+    return float(np.hypot(*(out[1] - out[0])))
+
+
 def green_c(path):
     """Green strip centroid in a wrist frame (px) or None."""
     import cv2
@@ -147,12 +225,20 @@ def main():
     ap.add_argument("--first-pause", type=float, default=3.0)
     ap.add_argument("--pour-min-open", type=float, default=0.018, help="pour slip: abort below this opening")
     ap.add_argument("--pour-max-drop", type=float, default=0.012, help="pour slip: abort if the opening drops more than this")
-    ap.add_argument("--dip-mm", type=float, default=5.0, help="after the release, dip this far before withdrawing (0 = none)")
+    ap.add_argument("--dip-mm", type=float, default=10.0, help="after the release, descend this far (slow, non-fatal stop) before withdrawing; 0 -> 10")
     ap.add_argument("--fine", action="store_true", help="old fine-stepped motion (default: few key points, 17:36)")
     ap.add_argument("--sag-ff", type=float, default=9.0, help="z feed-forward at the standoff (smooth mode)")
-    ap.add_argument("--doubt-open", type=float, default=0.035, help="close opening above this = doubtful grip (no roll)")
+    ap.add_argument("--doubt-open", type=float, default=0.0, help="(off by default: G1 good grip = 0.0442) close opening above this = doubtful")
+    ap.add_argument("--doubt-drop", type=float, default=0.008, help="opening drop close->pour start above this = doubtful (no roll)")
+    ap.add_argument("--lift-verify", choices=["off", "log", "gate"], default="log",
+                    help="overview cup-shift check around the test lift (gate: not lifted -> release at the spot, CUP_NOT_LIFTED)")
+    ap.add_argument("--lift-verify-px", type=float, default=3.0)
+    ap.add_argument("--gemini", action="store_true", help="opt-in: Gemini absolute correction onto --grasp-pose before the run")
+    ap.add_argument("--gemini-max-mm", type=float, default=20.0)
+    ap.add_argument("--strip-gate", action="store_true",
+                    help="old wrist green-strip lift gate (off: misfires on the box's green lines, A22 343 px); log only")
     ap.add_argument("--doubt-shift-px", type=float, default=15.0, help="lift-test strip shift above this = doubtful grip")
-    ap.add_argument("--grasp-pose", default="cup_grasp", help="pose name in poses.json (cup_grasp_a10 = A10 spot, no shift flags)")
+    ap.add_argument("--grasp-pose", default="cup_grasp_a22", help="pose name in poses.json (default cup_grasp_a22: user 17:43 good grasp)")
     ap.add_argument("--pour-left-mm", type=float, default=0.0, help="shift the pour pose along the gripper's left")
     ap.add_argument("--min-grip", type=float, default=0.018, help="weak-grip gate: opening after the close")
     ap.add_argument("--pour-hold", type=float, default=2.0)
@@ -167,7 +253,7 @@ def main():
     ap.add_argument("--descend-mm", type=float, default=20.0)
     ap.add_argument("--open", type=float, default=0.5)
     ap.add_argument("--min-held-opening", type=float, default=0.01)
-    ap.add_argument("--max-open-drop", type=float, default=0.004)
+    ap.add_argument("--max-open-drop", type=float, default=0.008)
     a = ap.parse_args()
     DRY = a.dry_run
     out = Path(f"/tmp/rua-agent/taught/{a.run}"); out.mkdir(parents=True, exist_ok=True)
@@ -180,8 +266,22 @@ def main():
     if a.fast:
         a.pour_speed = min(a.pour_speed, 15.0)
     G, D = P[a.grasp_pose], P["cup_on_plate"]
-    g, og, jg = G["tool"].get("commanded_mm", G["tool"]["position_mm"]), G["tool"]["orientation"], G["joints_deg"]
+    g, og, jg = (G["tool"].get("commanded_mm", G["tool"]["position_mm"]),
+                 G["tool"].get("commanded_orientation", G["tool"]["orientation"]), G["joints_deg"])
     log(f"grasp pose {a.grasp_pose}: target {g}")
+    gem = None
+    if a.gemini and not a.from_grasp:         # opt-in Gemini correction onto the taught grasp pose (fallback: taught)
+        flags, calib = run_gemini_calib("cup", a.grasp_pose, a.gemini_max_mm)
+        log(f"GEMINI: {calib} -> flags '{flags}'")
+        gem = dict(calib=calib, flags=flags)
+        for f in flags.split():
+            k, _, v = f.partition("=")
+            if k == "--shift-right-mm":
+                a.shift_right_mm += float(v)
+            elif k == "--deeper-mm":
+                a.deeper_mm += float(v)
+        if not flags:
+            log("GEMINI: no correction applied (SKIP / > cap / failed) -> taught pose")
     d, od = D["tool"]["position_mm"], D["tool"]["orientation"]
     if a.pour_left_mm:                         # gripper's LEFT at the pour pose = (-ay, ax) of its approach
         ax_, ay_ = od["approach"][0], od["approach"][1]; m_ = math.hypot(ax_, ay_)
@@ -290,15 +390,41 @@ def main():
         if a.lift_test:
             H("camera", "snapshot", "--out", str(out / "wrist_closed.jpg"), "wrist")
             c1 = green_c(out / "wrist_closed.jpg")
-            gt = move([gx, gy, zc + 10], og, 4, "test lift")
+            ovb = ov_grab(out / "ov_closed.jpg") if a.lift_verify != "off" else None
+            gt = move([gx, gy, zc + (20 if a.lift_verify != "off" else 10)], og, 4, "test lift")
+            if a.lift_verify != "off":
+                time.sleep(1.0)
+                ova = ov_grab(out / "ov_lifted.jpg")
+                shp = cup_shift_px(ovb, ova)
+                res["lift_overview_shift_px"] = shp
+                if shp is not None:
+                    res["lift_verified"] = shp >= a.lift_verify_px
+                log(f"LIFT VERIFY (overview): cup blob shift {shp} px (>= {a.lift_verify_px} = lifted) -> {res.get('lift_verified')}")
+                if a.lift_verify == "gate" and res.get("lift_verified") is False:
+                    move([gx, gy, zc], og, 3, "lower back")
+                    gripper(a.open)
+                    move([S[0], S[1], zc], og, 6, "back out")
+                    res["result"] = "CUP_NOT_LIFTED"
+                    raise Abort(f"CUP_NOT_LIFTED: overview cup shift {shp:.1f} px < {a.lift_verify_px}; released at the spot, backed out")
             H("camera", "snapshot", "--out", str(out / "wrist_testlift.jpg"), "wrist")
             c2 = green_c(out / "wrist_testlift.jpg")
             sh = None if (c1 is None or c2 is None) else math.hypot(c2[0] - c1[0], c2[1] - c1[1])
             log(f"LIFT TEST: strip in wrist {c1} -> {c2} (shift {sh} px), measured dz {gt[2] - got[2]:.1f}, opening {opening():.4f}")
             res["lift_test_shift_px"] = sh
-            res["grasp_ok"] = sh is not None and sh <= a.max_strip_shift_px
-            if sh is None or sh > a.max_strip_shift_px:
-                move([gx, gy, zc], og, 3, "lower back")
+            res["grasp_ok"] = res.get("lift_verified") is not False if not a.strip_gate else \
+                ((sh is not None and sh <= a.max_strip_shift_px) or res.get("lift_verified") is True)
+            if res.get("lift_verified") is True:   # A22: the wrist strip finder grabbed the box's green lines (343 px)
+                log("LIFT TEST: overview verified the lift -> wrist strip shift is informational only")
+                sh = 0.0; res["lift_test_shift_px_raw"] = res["lift_test_shift_px"]; res["lift_test_shift_px"] = 0.0
+            if a.strip_gate and (sh is None or sh > a.max_strip_shift_px):
+                got_ = move([gx, gy, zc], og, 3, "lower back")
+                for _k in range(6):         # A22: cmd zc under load sits ~14 mm high -> step down to the measured grasp z
+                    if got_[2] <= z_grasp_meas + 1.0:
+                        break
+                    zc -= min(5.0, got_[2] - z_grasp_meas)
+                    prev_ = got_; got_ = move([gx, gy, zc], og, 3, f"lower back {_k}")
+                    if prev_[2] - got_[2] < 0.8:
+                        break
                 gripper(a.open)
                 move([S[0], S[1], zc], og, 6, "back out")
                 raise Abort(f"lift test: cup did not rise with the gripper (strip shift {sh} px); released, backed out")
@@ -353,12 +479,14 @@ def main():
             rolls = []
             targets = [a.pour_ccw * k / n_ for k in range(1, n_ + 1)]
             o1_ = res.get("close_opening") or 0.0; sh_ = res.get("lift_test_shift_px") or 0.0
-            doubt = o1_ > a.doubt_open or sh_ > a.doubt_shift_px
+            drop_ = o1_ - o_ref
+            doubt = is_doubtful(o1_, o_ref, sh_ if a.strip_gate else 0.0, res.get("lift_verified"), a.doubt_drop, a.doubt_open, a.doubt_shift_px)
             if not a.fine:             # one continuous roll 0 -> pour_ccw, opening read at the end; one continuous unroll
                 targets = [float(a.pour_ccw)]
             if doubt:                  # A20: grip looked off (wide close / big lift shift) -> do NOT roll; carry back, put down
                 H("camera", "snapshot", "--out", str(out / "wrist_doubt.jpg"), "wrist")
-                log(f"PHASE: DOUBTFUL GRIP (close {o1_:.4f} > {a.doubt_open} or lift shift {sh_:.1f} px > {a.doubt_shift_px}) "
+                log(f"PHASE: DOUBTFUL GRIP (carry drop {drop_:.4f} > {a.doubt_drop}, close {o1_:.4f}, lift shift {sh_:.1f} px, "
+                    f"overview lift {res.get('lift_verified')}) "
                     f"-> NOT pouring; carrying back to put down")
                 targets = []
                 res["pour_skipped"] = "doubtful grip"
@@ -420,10 +548,10 @@ def main():
             gripper(a.open)
             time.sleep(0.5)
             # user: open -> ~5 mm down slowly (stop on contact) -> straight back 40 mm along the approach -> then up
-            zd = zcur - a.dip_mm
+            dip = release_dip_mm(a.dip_mm)
+            zd = zcur - dip
             try:
-                if a.dip_mm > 0:
-                    got = move([gx, gy, zd], og, 3, f"release dip {a.dip_mm:g}")
+                got = move([gx, gy, zd], og, 3, f"release dip {dip:g}")
             except Abort as e:
                 log(f"  release dip stopped ({e}); continuing")
                 zd = pos()[2] + (zcur - got[2])
@@ -459,6 +587,10 @@ def main():
         res["result"] = f"ABORT: {e}"
         log(f"ABORT: {e}")
     finally:
+        if a.gemini:
+            log_selfcal(dict(run=a.run, time=time.strftime("%F %T"), target="cup", pose=a.grasp_pose, gemini=locals().get("gem"),
+                             grasp_tool_mm=res.get("grasp_tool_mm"), close_opening=res.get("close_opening"),
+                             lifted=res.get("lift_verified"), result=res.get("result")))
         (out / "result.json").write_text(json.dumps(res, indent=1, default=str))
         log(f"RESULT {res['result']}  files: {out}")
 

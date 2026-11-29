@@ -48,7 +48,16 @@
    "scenes": [
     "S3_1703",
     "S4_1712"
-   ]
+   ],
+   "rim_model": {
+    "length_mm": 29.0,
+    "z_rim": 125.0,
+    "n": 1,
+    "confidence": "low",
+    "loo_rms": null,
+    "fit": "2026-11-29 17:45 ground truth cup_grasp_a22 (user-confirmed good grasp; cmd [321.8, -140.1]) with Gemini rim/strip on its overview frame (perp residual 1.8 mm)",
+    "formula": "target = rim_w(z_rim) + length_mm * unit(strip_w(z_plane) - rim_w(z_rim))"
+   }
   },
   "cup_opening": {
    "model": "constant",
