@@ -1,0 +1,146 @@
+{
+ "fitted_at": "2026-11-29 17:19:24",
+ "camera_pose": "motions/ovcal/camera_pose_gemini.json",
+ "camera_pose_sha1": "2a92d2c34813",
+ "samples": "motions/ovcal/gemini_bias_samples.json",
+ "formula": "target_xy = pixel_to_world(px, z)[:2] + model",
+ "loo": "leave-one-scene-out",
+ "objects": {
+  "handle_strip": {
+   "model": "constant",
+   "offset": [
+    8.550743723556744,
+    9.167645445055703
+   ],
+   "loo_rms": 0.6848120181798308,
+   "loo_max": 1.0609062166772703,
+   "n": 3,
+   "n_scenes": 2,
+   "fit_rms": 0.500115986676975,
+   "candidates": {
+    "constant": {
+     "loo_rms": 0.6848120181798308,
+     "loo_max": 1.0609062166772703
+    }
+   },
+   "confidence": "low",
+   "all_scenes_diagnostic": {
+    "offset": [
+     0.11874116361525466,
+     6.8346400255270305
+    ],
+    "n": 7,
+    "n_scenes": 4,
+    "loo_rms": 14.468858973788075,
+    "loo_max": 19.058126502748554,
+    "fit_rms": 9.91260889291206
+   },
+   "fit_scenes": [
+    "S3_1703",
+    "S4_1712"
+   ],
+   "z_plane": 110.0,
+   "source_frames": [
+    "world3d_live_170432.jpg",
+    "world3d_live_170646.jpg",
+    "world3d_live_171243.jpg"
+   ],
+   "scenes": [
+    "S3_1703",
+    "S4_1712"
+   ]
+  },
+  "cup_opening": {
+   "model": "constant",
+   "offset": [
+    20.063068331094243,
+    -4.035136452930352
+   ],
+   "loo_rms": 6.026992375364716,
+   "loo_max": 6.7434625062101246,
+   "n": 8,
+   "n_scenes": 4,
+   "fit_rms": 4.247751165392896,
+   "candidates": {
+    "constant": {
+     "loo_rms": 6.026992375364716,
+     "loo_max": 6.7434625062101246
+    }
+   },
+   "confidence": "ok",
+   "z_plane": 80.0,
+   "source_frames": [
+    "gemini_log_A9_161000.jpg",
+    "gemini_log_A9_161014.jpg",
+    "gemini_log_A10_161306.jpg",
+    "gemini_log_A11_161639.jpg",
+    "cup_170352.jpg",
+    "world3d_live_170432.jpg",
+    "world3d_live_170646.jpg",
+    "world3d_live_171243.jpg"
+   ],
+   "scenes": [
+    "S1_1610",
+    "S2_1616",
+    "S3_1703",
+    "S4_1712"
+   ]
+  },
+  "coffee_bag": {
+   "model": "constant",
+   "offset": [
+    37.80920766920903,
+    16.977183267858074
+   ],
+   "loo_rms": 4.625564353342116,
+   "loo_max": 4.625564353342116,
+   "n": 2,
+   "n_scenes": 2,
+   "fit_rms": 2.312782176671086,
+   "candidates": {
+    "constant": {
+     "loo_rms": 4.625564353342116,
+     "loo_max": 4.625564353342116
+    }
+   },
+   "confidence": "low",
+   "z_plane": 50.0,
+   "source_frames": [
+    "cup_170352.jpg",
+    "world3d_live_171243.jpg"
+   ],
+   "scenes": [
+    "S3_1703",
+    "S4_1712"
+   ]
+  },
+  "coffee_bag@z85": {
+   "model": "constant",
+   "offset": [
+    45.496336160058945,
+    14.157937914388945
+   ],
+   "loo_rms": 4.343198741552292,
+   "loo_max": 4.343198741552292,
+   "n": 2,
+   "n_scenes": 2,
+   "fit_rms": 2.171599370776146,
+   "candidates": {
+    "constant": {
+     "loo_rms": 4.343198741552292,
+     "loo_max": 4.343198741552292
+    }
+   },
+   "confidence": "low",
+   "z_plane": 85.0,
+   "source_frames": [
+    "cup_170352.jpg",
+    "world3d_live_171243.jpg"
+   ],
+   "scenes": [
+    "S3_1703",
+    "S4_1712"
+   ]
+  }
+ }
+}

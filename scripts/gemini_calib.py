@@ -10,6 +10,8 @@ No arm motion (camera + Gemini only). Lessons designed around:
 
   .venv/bin/python scripts/gemini_calib.py --target cup --save-reference    # proven scene, arm parked
   .venv/bin/python scripts/gemini_calib.py --target bag                     # -> CALIB line + FLAGS line
+  .venv/bin/python scripts/gemini_calib.py --target cup --mode absolute     # no reference: corrected Gemini 3D target
+     (target = camera_pose_gemini pixel_to_world(px, z_obj) + motions/ovcal/gemini_bias.json; shift = target - taught)
 
 Last stdout line is always `FLAGS <args for the pick script>` (empty on SKIP / any failure; exit code 0).
 """
@@ -32,6 +34,7 @@ CALIB_DIR = ROOT / "motions/gemini_calib"
 LOG = ROOT / "motions/gemini_log"
 FIT = ROOT / "motions/ovcal/homography_cam2_fromlogs.json"
 POSES = ROOT / "motions/teach/teach1/poses.json"
+BIAS = ROOT / "motions/ovcal/gemini_bias.json"
 PAN = (38.8, 0.0)                       # same pan axis as taught_cup_to_plate.py / taught_bag.py
 GREEN_LO, GREEN_HI = (40, 60, 60), (86, 255, 255)
 MIN_MM, AGREE_PX, BAG_AGREE_PX = 4.0, 15.0, 8.0
@@ -90,6 +93,19 @@ def flags_for(target: str, dmm, target_xy) -> str:
         return f"--shift-xy={round(float(dmm[0]), 1) + 0.0},{round(float(dmm[1]), 1) + 0.0}"
     deeper, right = gripper_frame(dmm, target_xy)
     return f"--shift-right-mm={round(right, 1) + 0.0} --deeper-mm={round(deeper, 1) + 0.0}"
+
+
+def absolute_dmm(target: str, gemini_px, cam, bias: dict):
+    """-> (target_xy, dmm = target - taught pose xy, bias entry). Taught xy = same frame the bias labels use."""
+    sys.path.insert(0, str(ROOT / "src"))
+    from hackathon.real import gemini_bias as gb
+    T = TARGETS[target]
+    b = bias["objects"][T["label"]]
+    w = cam.pixel_to_world(float(gemini_px[0]), float(gemini_px[1]), float(b["z_plane"]))
+    tgt = gb.apply(b, w[:2])
+    pose = {p["pose"]: p for p in json.loads(POSES.read_text())["poses"]}[T["pose"]]
+    txy = pose["tool"].get("commanded_mm", pose["tool"]["position_mm"])[:2]
+    return tgt, tgt - np.asarray(txy, float), b
 
 
 def measure(img, target: str, locate, hsv=None, n: int = 1) -> dict:
@@ -174,13 +190,16 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--target", choices=list(TARGETS), required=True)
     ap.add_argument("--save-reference", action="store_true")
+    ap.add_argument("--mode", choices=["relative", "absolute"], default="relative",
+                    help="relative: Gemini-now vs saved reference frame; absolute: bias-corrected Gemini 3D vs taught pose")
     ap.add_argument("--apply-max-mm", type=float, default=15.0)
     ap.add_argument("--image", help="offline frame instead of a live LiveKit grab")
     ap.add_argument("--timeout", type=float, default=10.0, help="Gemini budget (s) for the whole measurement")
     a = ap.parse_args(argv)
     t0 = time.time()
     ts = time.strftime("%H%M%S")
-    rec = dict(target=a.target, ts=ts, time=time.strftime("%F %T"), mode="save-reference" if a.save_reference else "calib")
+    rec = dict(target=a.target, ts=ts, time=time.strftime("%F %T"),
+               mode="save-reference" if a.save_reference else ("absolute" if a.mode == "absolute" else "calib"))
     flags = ""
     try:
         import cv2
@@ -191,7 +210,7 @@ def main(argv=None):
         work = Path("/tmp/rua-agent/gemini_calib"); work.mkdir(parents=True, exist_ok=True)
         frame = Path(a.image) if a.image else work / f"{a.target}_{ts}.jpg"
         img = cv2.imread(str(frame)) if a.image else grab(frame)
-        n = 3 if a.save_reference else (2 if a.target == "bag" else 1)
+        n = 3 if a.save_reference else (2 if a.target == "bag" else 1)  # same n in absolute mode
         locate, model = live_locate(a.timeout if a.save_reference else a.timeout / n)
         rec.update(model=model, pose=T["pose"], frame=str(frame))
         tg = time.time()
@@ -209,6 +228,24 @@ def main(argv=None):
             ref_json.write_text(json.dumps(ref, indent=1))
             rec.update(decision="REFERENCE", ref_px=m["gemini_px"], reason=f"saved {ref_json.relative_to(ROOT)}")
             print(f"CALIB {a.target} REFERENCE saved: gemini {m['gemini_px']} hsv {m.get('hsv_px')} -> {ref_json.relative_to(ROOT)}")
+        elif a.mode == "absolute":
+            sys.path.insert(0, str(ROOT / "src"))
+            from hackathon.real.camera_pose import load_pose
+            bias = json.loads(BIAS.read_text())
+            tgt, dmm, b = absolute_dmm(a.target, m["gemini_px"], load_pose(), bias)
+            dec, why = decide(dmm, a.apply_max_mm, m["agree"])
+            f = flags_for(a.target, dmm, txy)
+            rec.update(target_xy=[round(float(v), 1) for v in tgt], taught_xy=txy, dmm=[round(float(v), 1) for v in dmm],
+                       d_mm=round(float(np.hypot(*dmm)), 1), decision=dec, reason=why, candidate_flags=f,
+                       flags=f if dec == "APPLY" else "", bias=dict(model=b["model"], offset=b.get("offset"), n=b["n"],
+                       loo_rms=b["loo_rms"], confidence=b["confidence"], fitted_at=bias["fitted_at"]))
+            flags = rec["flags"]
+            if why.startswith("WARN"):
+                print(f"WARN {a.target}: object moved a lot ({rec['d_mm']} mm > {a.apply_max_mm}), re-teach")
+            print(f"CALIB {a.target} ABS target=({tgt[0]:.1f},{tgt[1]:.1f}) taught=({txy[0]:.1f},{txy[1]:.1f}) "
+                  f"dmm=({dmm[0]:+.1f},{dmm[1]:+.1f}) |d|={rec['d_mm']:.1f} -> {dec} ({why}) {f if dec == 'APPLY' else ''}  "
+                  f"[gemini {m['gemini_px']} hsv {m.get('hsv_px')} agree={m['agree']} bias n={b['n']} "
+                  f"loo {b['loo_rms']:.1f}mm {b['confidence']} {rec['gemini_s']}s]")
         else:
             if not ref_json.exists():
                 raise RuntimeError(f"no reference {ref_json.relative_to(ROOT)} (run --save-reference in the proven scene)")
