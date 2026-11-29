@@ -1,0 +1,83 @@
+{
+ "run": "A9",
+ "time": "2026-11-29 16:10:24",
+ "model": "gemini-3.8-flash",
+ "latency_s": 3.66,
+ "error": null,
+ "objects": {
+  "handle_strip": {
+   "px": [
+    681.0,
+    136.1
+   ],
+   "conf": 0.95,
+   "xy_pred": [
+    300.9,
+    -111.2
+   ]
+  },
+  "black_cup": {
+   "px": [
+    614.4,
+    96.5
+   ],
+   "conf": 0.95,
+   "xy_pred": [
+    333.5,
+    -125.3
+   ]
+  },
+  "cup_opening": {
+   "px": [
+    597.8,
+    414.7
+   ],
+   "conf": 0.95,
+   "xy_pred": [
+    269.6,
+    33.6
+   ]
+  },
+  "pink_plate": {
+   "px": [
+    606.7,
+    439.9
+   ],
+   "conf": 0.95,
+   "xy_pred": [
+    260.9,
+    45.3
+   ]
+  },
+  "coffee_bag": {
+   "px": [
+    464.6,
+    587.5
+   ],
+   "conf": 0.85,
+   "xy_pred": [
+    279.4,
+    130.1
+   ]
+  }
+ },
+ "hsv_strip_px": [
+  681.6,
+  139.0
+ ],
+ "hsv_strip_xy_pred": [
+  300.1,
+  -109.8
+ ],
+ "homography": "motions/ovcal/homography_cam2_fromlogs.json",
+ "actual": {
+  "grasp_tool_mm": [
+   307.1,
+   -119.4,
+   108.8
+  ],
+  "pour_tool_mm": null,
+  "grasp_ok": false,
+  "result": "ABORT: empty grip (close kind reached, opening 0.0114), user-stopped over pour"
+ }
+}

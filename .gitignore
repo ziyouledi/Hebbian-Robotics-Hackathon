@@ -44,3 +44,6 @@ motions/truth/_selftest_*/
 motions/teach/_selftest*/
 motions/teach/**/*.jpg
 motions/teach/**/*.png
+
+# gemini scene log frames
+motions/gemini_log/*.jpg

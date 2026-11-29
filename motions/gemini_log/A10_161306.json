@@ -1,0 +1,87 @@
+{
+ "run": "A10",
+ "time": "2026-11-29 16:13:17",
+ "model": "gemini-3.8-flash",
+ "latency_s": 3.74,
+ "error": null,
+ "objects": {
+  "handle_strip": {
+   "px": [
+    681.0,
+    139.0
+   ],
+   "conf": 0.95,
+   "xy_pred": [
+    300.3,
+    -109.8
+   ]
+  },
+  "black_cup": {
+   "px": [
+    619.5,
+    100.8
+   ],
+   "conf": 0.95,
+   "xy_pred": [
+    330.7,
+    -123.6
+   ]
+  },
+  "cup_opening": {
+   "px": [
+    597.8,
+    410.4
+   ],
+   "conf": 0.9,
+   "xy_pred": [
+    270.6,
+    31.4
+   ]
+  },
+  "pink_plate": {
+   "px": [
+    606.7,
+    439.9
+   ],
+   "conf": 0.95,
+   "xy_pred": [
+    260.9,
+    45.3
+   ]
+  },
+  "coffee_bag": {
+   "px": [
+    471.0,
+    598.3
+   ],
+   "conf": 0.85,
+   "xy_pred": [
+    274.7,
+    134.9
+   ]
+  }
+ },
+ "hsv_strip_px": [
+  681.8,
+  139.7
+ ],
+ "hsv_strip_xy_pred": [
+  299.9,
+  -109.5
+ ],
+ "homography": "motions/ovcal/homography_cam2_fromlogs.json",
+ "actual": {
+  "grasp_tool_mm": [
+   313.9,
+   -131.2,
+   110.2
+  ],
+  "pour_tool_mm": [
+   253.0,
+   -4.7,
+   204.2
+  ],
+  "grasp_ok": true,
+  "result": "POURED_AND_RETURNED"
+ }
+}

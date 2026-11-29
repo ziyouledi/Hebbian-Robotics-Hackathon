@@ -1,0 +1,132 @@
+{
+ "model": "affine px->robotXY (z ignored; heights 45-199 mm mixed)",
+ "created": "2026-11-29 16:09:34",
+ "A": [
+  [
+   -0.35869,
+   -0.21958,
+   575.08216
+  ],
+  [
+   -0.08261,
+   0.49487,
+   -122.27287
+  ]
+ ],
+ "mm_per_px_singular": [
+  0.5493,
+  0.3562
+ ],
+ "pairs": [
+  {
+   "name": "teach_cup_grasp",
+   "uv": [
+    656.6,
+    160.6
+   ],
+   "tool": [
+    310.4,
+    -107.6,
+    109.8
+   ],
+   "what": "tip"
+  },
+  {
+   "name": "teach_cup_on_plate",
+   "uv": [
+    660.5,
+    280.8
+   ],
+   "tool": [
+    251.4,
+    -14.8,
+    198.8
+   ],
+   "what": "tip"
+  },
+  {
+   "name": "teach_bag_grasp",
+   "uv": [
+    352.0,
+    601.6
+   ],
+   "tool": [
+    317.5,
+    139.2,
+    44.7
+   ],
+   "what": "tip"
+  },
+  {
+   "name": "B1_predrop",
+   "uv": [
+    553.6,
+    304.2
+   ],
+   "tool": [
+    295.2,
+    12.5,
+    160.8
+   ],
+   "what": "tip"
+  },
+  {
+   "name": "B1_released_cup",
+   "uv": [
+    587.5,
+    399.6
+   ],
+   "tool": [
+    295.2,
+    12.5,
+    100.0
+   ],
+   "what": "clear_cup"
+  },
+  {
+   "name": "teach_cup_strip",
+   "uv": [
+    665.4,
+    182.9
+   ],
+   "tool": [
+    310.4,
+    -107.6,
+    106.0
+   ],
+   "what": "cup_handle"
+  }
+ ],
+ "fit_resid_mm": [
+  12.2,
+  34.1,
+  7.2,
+  33.3,
+  23.5,
+  25.2
+ ],
+ "loo_mm": [
+  22.9,
+  62.0,
+  60.5,
+  47.8,
+  55.6,
+  37.1
+ ],
+ "loo_rms_mm": 49.6,
+ "use": "relative: dXY = A[:, :2] @ dpx (parallax cancels); absolute use only if loo_rms <= 6",
+ "ref_px": {
+  "cup_handle": [
+   665.4,
+   182.9
+  ],
+  "clear_cup": [
+   587.5,
+   395.3
+  ],
+  "coffee_bag": [
+   457.0,
+   585.4
+  ]
+ }
+}

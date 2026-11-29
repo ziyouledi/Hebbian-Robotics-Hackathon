@@ -1,0 +1,62 @@
+{
+ "run": "predict_161155",
+ "time": "2026-11-29 16:11:55",
+ "model": "gemini-3.8-flash",
+ "latency_s": 8.07,
+ "source": "livekit overview-2",
+ "objects": {
+  "cup_handle": {
+   "px": [
+    681.5,
+    139.1
+   ],
+   "xy_pred": [
+    314.2,
+    -130.6
+   ],
+   "taught_xy": [
+    310.4,
+    -107.6
+   ],
+   "forward_mm": 12.0,
+   "right_mm": 20.0
+  },
+  "coffee_bag": {
+   "px": [
+    453.8,
+    580.3
+   ],
+   "xy_pred": [
+    319.8,
+    137.0
+   ],
+   "taught_xy": [
+    317.5,
+    139.2
+   ],
+   "forward_mm": 1.0,
+   "right_mm": 3.0
+  },
+  "clear_cup": {
+   "px": [
+    596.5,
+    419.0
+   ],
+   "xy_pred": [
+    286.8,
+    23.5
+   ],
+   "taught_xy": [
+    295.2,
+    12.5
+   ],
+   "forward_mm": -7.9,
+   "right_mm": -11.4
+  }
+ },
+ "hsv_strip_px": [
+  681.5,
+  139.1
+ ],
+ "actual": null
+}
