@@ -45,11 +45,11 @@ gated on what the encoders actually measured, because this arm sags 4 to 10 mm u
 <table>
 <tr>
 <td width="50%"><img src="docs/media/bag_drop.gif" alt="bag pick and drop, 4x"></td>
-<td width="50%"><img src="docs/media/pour.gif" alt="grasp and 120 degree pour, 4x"></td>
+<td width="50%"><img src="docs/media/pour.gif" alt="scoop grasp and carry, 4x"></td>
 </tr>
 <tr>
 <td align="center"><sub><b>Bag drop</b> (run B5): pick the drip bag off the rack, carry, release into the clear cup. 4×</sub></td>
-<td align="center"><sub><b>Pour</b> (run A16): grasp by the green-taped handle, roll the wrist 120°, return. 4×</sub></td>
+<td align="center"><sub><b>Scoop</b>: grasp by the green-taped handle, lift it off the box, carry it over the cup. 4×</sub></td>
 </tr>
 </table>
 
